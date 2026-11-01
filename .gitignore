@@ -1,0 +1,17 @@
+# 自作の部分だけを管理する（サーバーが生成するファイルは混ぜない）
+*
+!.gitignore
+!.gitattributes
+!README.md
+!start.bat
+!reset-world.bat
+!build.bat
+!server.properties.example
+!datapack/
+!datapack/**
+!plugin/
+!plugin/**
+!tests/
+!tests/**
+plugin/build/
+tests/node_modules/

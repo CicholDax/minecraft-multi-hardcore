@@ -1,0 +1,9 @@
+name: MultiHardcoreDeathInfo
+version: 1.1.0
+main: multihardcore.DeathInfoPlugin
+api-version: '26.3'
+description: Shows the first death message after the world has ended and offers the next world
+commands:
+  nextworld:
+    description: Delete the ended world and restart with a new one
+    usage: /nextworld

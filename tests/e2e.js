@@ -1,0 +1,163 @@
+// E2E test: real Paper 26.3 server + real clients. Usage: node e2e.js <serverDir>
+const { spawn } = require('child_process');
+const path = require('path');
+const mc = require('minecraft-protocol');
+const fs = require('fs');
+const serverDir = path.resolve(process.argv[2]);
+const marker = path.join(serverDir, 'next-world.requested');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const results = [];
+const check = (name, ok, extra = '') => { results.push(ok); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${extra}`); };
+
+let srv, log = ''; const msgs = [];
+function startServer() {
+  return new Promise((resolve, reject) => {
+    log = '';
+    srv = spawn('cmd.exe', ['/c', path.join(serverDir, 'start.bat')], { cwd: serverDir });
+    const onData = d => {
+      const s = d.toString(); log += s;
+      if (/Press any key/.test(s)) srv.stdin.write('\n');
+      if (/Done \([\d.,]+s\)! For help/.test(log)) resolve();
+    };
+    srv.stdout.on('data', onData); srv.stderr.on('data', onData);
+    srv.on('exit', c => reject(new Error('server exited ' + c)));
+  });
+}
+const stopServer = () => new Promise(r => { srv.removeAllListeners('exit'); srv.on('exit', r); srv.stdin.write('stop\n'); });
+async function cmd(c, wait = 800) {
+  const start = log.length; srv.stdin.write(c + '\n'); await sleep(wait);
+  return log.slice(start);
+}
+function join(username) {
+  return new Promise((resolve, reject) => {
+    const c = mc.createClient({ host: '127.0.0.1', port: 25567, username, version: '1.21.11', auth: 'offline' });
+    const b = { quit: () => c.end(), respawn: () => c.write('client_command', { actionId: 0 }), run: command => c.write('chat_command', { command }), game: {} };
+    for (const n of ['system_chat','set_title_text','set_title_subtitle','action_bar','sound_effect','show_dialog','kick_disconnect']) c.on(n, p => msgs.push(n + ' ' + username + ' ' + JSON.stringify(p)));
+    c.on('position', p => c.write('teleport_confirm', { teleportId: p.teleportId }));
+    c.once('login', p => { b.game.hardcore = p.isHardcore; setTimeout(() => resolve(b), 1000); });
+    c.once('error', reject); c.once('kicked', r => reject(new Error('kicked ' + r)));
+    c.on('end', r => console.log('    [' + username + ' disconnected] ' + r));
+  });
+}
+const spectators = async () => {
+  const out = await cmd('execute as @a[gamemode=spectator] run say IS_SPECTATOR');
+  return [...out.matchAll(/\[(\w+)\] IS_SPECTATOR/g)].map(m => m[1]).sort().join(',');
+};
+
+(async () => {
+  await startServer();
+  check('function/parse errors absent', !/(Failed to load function|Couldn't load|Failed to parse|Unknown or incomplete)/i.test(log));
+  const dp = await cmd('datapack list enabled');
+  check('datapack enabled', /multi_hardcore/.test(dp), dp.trim());
+  check('#over initial 0', /has 0 \[hc\.state\]/.test(await cmd('scoreboard players get #over hc.state')));
+
+  const a = await join('BotA'); await sleep(4500); const b = await join('BotB'); await sleep(5000);
+  check('server is hardcore', a.game.hardcore === true, `hardcore=${a.game.hardcore}`);
+  check('nobody spectator before a death', (await spectators()) === '');
+
+  check('no actionbar before a death', !msgs.some(m => m.startsWith('action_bar')));
+  a.run('nextworld'); await sleep(1500);
+  check('/nextworld refused while world is alive', msgs.some(m => /system_chat BotA .*まだ続いています/.test(m)) && !fs.existsSync(marker));
+  check('nobody kicked by refused /nextworld', !msgs.some(m => m.startsWith('kick_disconnect')));
+  const killed = await cmd('damage BotA 1000 minecraft:fall', 2500);
+  console.log('   ', killed.trim().split('\n').join('\n    '));
+  check('#over flips to 1', /has 1 \[hc\.state\]/.test(await cmd('scoreboard players get #over hc.state')));
+  const got = msgs.join('\n'); console.log(msgs.filter(m=>/ BotB /.test(m)&&!/joined|left/.test(m)).slice(0,6).map(m=>'    '+m.slice(0,300)).join('\n'));
+  check('survivor receives announce naming the dead player', /system_chat BotB .*BotA.*このワールドは終了です/.test(got));
+  check('survivor receives GAME OVER title', /set_title_text BotB .*GAME OVER/.test(got));
+  check('survivor receives subtitle', /set_title_subtitle BotB .*BotA/.test(got));
+  const bar = msgs.filter(m => m.startsWith('action_bar BotB')); console.log('    ' + (bar[0] || 'NO ACTIONBAR').slice(0, 500));
+  check('actionbar has player and cause', msgs.some(m => m.startsWith('action_bar BotB') && /death\.(attack\.fall|fell)/.test(m) && /BotA/.test(m)));
+  check('survivor hears sound', /sound_effect BotB /.test(got));
+  let s = await spectators();
+  check('survivor forced to spectator immediately', s.includes('BotB'), `spectators=[${s}]`);
+
+  check('no dialog during GAME OVER title', !msgs.some(m => m.startsWith('show_dialog')));
+  await sleep(8000);
+  const dlg = msgs.find(m => m.startsWith('show_dialog BotB')); console.log('    ' + (dlg || 'NO DIALOG').slice(0, 700));
+  check('survivor gets dialog with next-world button', !!dlg && /次の世界へ/.test(dlg) && /nextworld/.test(dlg));
+  check('dead player gets no dialog before respawn', !msgs.some(m => m.startsWith('show_dialog BotA')));
+  a.respawn(); await sleep(1500);
+  s = await spectators();
+  check('dead player spectator after respawn', s === 'BotA,BotB', `spectators=[${s}]`);
+
+  await sleep(4500); const c = await join('BotC'); await sleep(1000);
+  s = await spectators();
+  check('late joiner forced to spectator', s.includes('BotC'), `spectators=[${s}]`);
+
+  await cmd('op BotB'); await cmd('gamemode survival BotB', 500);
+  s = await spectators();
+  check('manual gamemode change reverted', s.includes('BotB'), `spectators=[${s}]`);
+
+  [a, b, c].forEach(x => x.quit()); await sleep(1000);
+  await stopServer(); await sleep(1500);
+
+  await startServer();
+  check('#over persists across restart', /has 1 \[hc\.state\]/.test(await cmd('scoreboard players get #over hc.state')));
+  check('plugin loaded', /Enabling MultiHardcoreDeathInfo/.test(log));
+  check('no plugin errors', !/Could not load|Error occurred while enabling|MultiHardcoreDeathInfo.*(Exception|ERROR)/.test(log));
+  const d = await join('BotD'); await sleep(5000);
+  check('joiner after restart gets dialog', msgs.some(m => m.startsWith('show_dialog BotD')));
+  check('after restart new player sees original death', msgs.some(m => m.startsWith('action_bar BotD') && /death\.(attack\.fall|fell)/.test(m) && /BotA/.test(m)));
+  s = await spectators();
+  check('new player after restart is spectator', s.includes('BotD'), `spectators=[${s}]`);
+
+  // 次の世界へ: 実際に古いワールドが消えて新しいワールドで自動再起動するか
+  const seedBefore = (await cmd('seed')).replace(/\x1b\[[0-9;]*m/g, '').match(/Seed: \[(-?\d+)\]/)?.[1];
+  const offset = log.length;
+  d.run('nextworld');
+  for (let i = 0; i < 90 && !/Done \([\d.,]+s\)! For help/.test(log.slice(offset)); i++) await sleep(1000);
+  check('server restarted by itself', /Done \([\d.,]+s\)! For help/.test(log.slice(offset)));
+  check('player was kicked with instructions', msgs.some(m => /kick_disconnect BotD .*繋ぎ直して/.test(m)));
+  check('marker removed', !fs.existsSync(marker));
+  check('no plugin errors in new run', !/Could not load|Error occurred while enabling/.test(log.slice(offset)));
+  const seedAfter = (await cmd('seed')).replace(/\x1b\[[0-9;]*m/g, '').match(/Seed: \[(-?\d+)\]/)?.[1];
+  check('new world has a different seed', seedBefore && seedAfter && seedBefore !== seedAfter, `${seedBefore} -> ${seedAfter}`);
+  check('#over reset to 0', /has 0 \[hc\.state\]/.test(await cmd('scoreboard players get #over hc.state')));
+  await sleep(4500);
+  const e = await join('BotE'); await sleep(3000);
+  s = await spectators();
+  check('player in new world is not spectator', !s.includes('BotE'), `spectators=[${s}]`);
+  check('no ended-world message in new world', !msgs.some(m => /(action_bar|show_dialog) BotE /.test(m)));
+  check('hardcore still on in new world', e.game.hardcore === true);
+  const isNotice = (name, m) => new RegExp('^(show_dialog|system_chat) ' + name + ' ').test(m) && /前のワールド/.test(m);
+  await sleep(4500);
+  const a2 = await join('BotA'); await sleep(5000);
+  const noticeA = msgs.filter(m => isNotice('BotA', m));
+  console.log('    ' + (noticeA[0] || 'NO NOTICE').slice(0, 300));
+  check('offline player gets dialog notice', noticeA.some(m => m.startsWith('show_dialog')));
+  check('offline player gets chat notice', noticeA.some(m => m.startsWith('system_chat')));
+  check('notice names who died and how', noticeA.some(m => /BotA/.test(m) && /death\.(attack\.fall|fell)/.test(m)));
+  a2.quit(); await sleep(4500);
+  const before = msgs.length;
+  const a3 = await join('BotA'); await sleep(5000);
+  check('notice is shown only once', !msgs.slice(before).some(m => isNotice('BotA', m)));
+  check('player online at reset gets no later notice', !msgs.some(m => isNotice('BotD', m)));
+  check('new player gets no notice', !msgs.some(m => isNotice('BotE', m)));
+  a3.quit(); await sleep(4500);
+  check('rule still works in new world', /Applied|hit the ground/.test(await cmd('damage BotE 1000 minecraft:fall', 2000)) && /has 1 \[hc\.state\]/.test(await cmd('scoreboard players get #over hc.state')));
+  e.quit(); await sleep(500);
+  await stopServer(); await sleep(1500);
+
+  // ボタンを使わず world フォルダだけ消した場合 (reset-world.bat 相当) も通知されるか
+  fs.rmSync(path.join(serverDir, 'world'), { recursive: true, force: true });
+  await startServer();
+  const e2 = await join('BotE'); await sleep(5000);
+  check('notice also after manual world delete', msgs.some(m => /^show_dialog BotE /.test(m) && /前のワールド/.test(m) && /death\.(attack\.fall|fell)/.test(m)));
+
+  // 本番と同じ状態: データパックは終了済みだが、プラグインに死因の記録がない
+  await cmd('scoreboard players set #over hc.state 1', 3000);
+  const legacy = msgs.filter(m => m.startsWith('show_dialog BotE') && /次の世界へ/.test(m));
+  check('ended world without recorded death still offers button', legacy.length === 1 && /死因は記録されていません/.test(legacy[0]));
+  check('actionbar shown in that state', msgs.some(m => m.startsWith('action_bar BotE') && /死因は記録されていません/.test(m)));
+  const off2 = log.length;
+  e2.run('nextworld');
+  for (let i = 0; i < 90 && !/Done \([\d.,]+s\)! For help/.test(log.slice(off2)); i++) await sleep(1000);
+  check('/nextworld works in that state', /Done \([\d.,]+s\)! For help/.test(log.slice(off2)) && !fs.existsSync(marker));
+  check('#over reset after that', /has 0 \[hc\.state\]/.test(await cmd('scoreboard players get #over hc.state')));
+  await sleep(500);
+  await stopServer();
+
+  console.log(`\n${results.filter(Boolean).length}/${results.length} passed`);
+  process.exit(results.every(Boolean) ? 0 : 1);
+})().catch(e => { console.error('ERROR', e); console.error(log.slice(-3000)); try { srv.kill(); } catch {} process.exit(2); });
