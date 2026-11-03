@@ -8,6 +8,9 @@ import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import io.papermc.paper.registry.data.dialog.type.DialogType;
 import java.io.File;
 import java.io.IOException;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -21,6 +24,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
+import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.ConfigurationSection;
@@ -44,6 +48,11 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
     private static final long DIALOG_DELAY_MILLIS = 8000L;
     private static final int DIALOG_MIN_TICKS_ONLINE = 60;
     private static final String RESET_MARKER = "next-world.requested";
+    private static final long SAVE_INTERVAL_SECONDS = 60L;
+    private static final long TICKS_PER_DAY = 24000L;
+    private static final int DIALOG_RECORD_LIMIT = 5;
+    private static final int COMMAND_RECORD_LIMIT = 10;
+    private static final int RECORD_LINE_WIDTH = 300;
     private static final String UNKNOWN_END_JSON = GsonComponentSerializer.gson()
             .serialize(Component.text("前のワールドはリセットされました。", NamedTextColor.RED));
 
@@ -52,6 +61,10 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
     private final Set<UUID> worldPlayers = new HashSet<>();
     private final Map<UUID, String> pendingNotices = new HashMap<>();
     private File stateFile;
+    private File historyFile;
+    private String worldId;
+    // 誰かがログインしていた秒数。ゲーム内日数と違い、無人で動かしていた時間を含まない
+    private long activeSeconds;
     private String messageJson;
     private Component message;
     private long endedAtMillis;
@@ -60,9 +73,16 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
     @Override
     public void onEnable() {
         stateFile = new File(getDataFolder(), "state.yml");
+        historyFile = new File(getDataFolder(), "history.yml");
+        worldId = overworld().getUID().toString();
         loadState();
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getScheduler().runTaskTimer(this, this::update, 0L, UPDATE_INTERVAL_TICKS);
+    }
+
+    @Override
+    public void onDisable() {
+        saveState();
     }
 
     @EventHandler
@@ -84,6 +104,7 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
         message = Component.empty().color(NamedTextColor.RED).append(deathMessage);
         messageJson = GsonComponentSerializer.gson().serialize(message);
         endedAtMillis = System.currentTimeMillis();
+        recordEnd();
         saveState();
     }
 
@@ -94,6 +115,10 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (command.getName().equals("records")) {
+            showRecords(sender);
+            return true;
+        }
         if (message == null) {
             sender.sendMessage(Component.text("このワールドはまだ続いています。", NamedTextColor.GRAY));
             return true;
@@ -113,6 +138,7 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
         }
         adoptEndFromDatapack();
         if (message == null) {
+            countActiveTime();
             return;
         }
         Component actionBar = message.append(Component.text(" / 次の世界へ: /nextworld", NamedTextColor.GRAY));
@@ -137,7 +163,84 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
         }
         message = Component.text("死因は記録されていません", NamedTextColor.RED);
         messageJson = GsonComponentSerializer.gson().serialize(message);
+        recordEnd();
         saveState();
+    }
+
+    private void countActiveTime() {
+        if (Bukkit.getOnlinePlayers().isEmpty()) {
+            return;
+        }
+        activeSeconds++;
+        if (activeSeconds % SAVE_INTERVAL_SECONDS == 0) {
+            saveState();
+        }
+    }
+
+    private void recordEnd() {
+        YamlConfiguration history = YamlConfiguration.loadConfiguration(historyFile);
+        int number = loadRecords().size() + 1;
+        String path = "records." + number;
+        history.set(path + ".message", messageJson);
+        history.set(path + ".days", overworld().getFullTime() / TICKS_PER_DAY);
+        history.set(path + ".seconds", activeSeconds);
+        history.set(path + ".date", LocalDate.now().toString());
+        try {
+            getDataFolder().mkdirs();
+            history.save(historyFile);
+        } catch (IOException e) {
+            getLogger().severe("Could not save " + historyFile + ": " + e);
+        }
+    }
+
+    private List<WorldRecord> loadRecords() {
+        List<WorldRecord> records = new ArrayList<>();
+        YamlConfiguration history = YamlConfiguration.loadConfiguration(historyFile);
+        ConfigurationSection section = history.getConfigurationSection("records");
+        if (section == null) {
+            return records;
+        }
+        for (String number : section.getKeys(false)) {
+            ConfigurationSection record = section.getConfigurationSection(number);
+            records.add(new WorldRecord(Integer.parseInt(number), record.getString("message"),
+                    record.getLong("days"), record.getLong("seconds"), record.getString("date")));
+        }
+        return records;
+    }
+
+    private List<WorldRecord> loadRanking() {
+        List<WorldRecord> records = loadRecords();
+        records.sort(Comparator.comparingLong(WorldRecord::seconds).reversed()
+                .thenComparing(Comparator.comparingInt(WorldRecord::number).reversed()));
+        return records;
+    }
+
+    private void showRecords(CommandSender sender) {
+        List<WorldRecord> ranking = loadRanking();
+        if (ranking.isEmpty()) {
+            sender.sendMessage(Component.text("まだ記録はありません。", NamedTextColor.GRAY));
+            return;
+        }
+        sender.sendMessage(Component.text("歴代記録（プレイ時間順）", NamedTextColor.GOLD));
+        ranking.stream().limit(COMMAND_RECORD_LIMIT).forEach(record -> sender.sendMessage(record.toComponent()));
+    }
+
+    private List<DialogBody> createRecordBody() {
+        List<DialogBody> body = new ArrayList<>();
+        List<WorldRecord> ranking = loadRanking();
+        if (ranking.isEmpty()) {
+            return body;
+        }
+        int latest = ranking.stream().mapToInt(WorldRecord::number).max().getAsInt();
+        WorldRecord current = ranking.stream().filter(record -> record.number() == latest).findFirst().orElseThrow();
+        if (ranking.size() > 1 && ranking.get(0).number() == latest) {
+            body.add(DialogBody.plainMessage(Component.text("新記録！", NamedTextColor.GOLD)));
+        }
+        body.add(DialogBody.plainMessage(Component.text("今回: ").append(current.toComponent()), RECORD_LINE_WIDTH));
+        body.add(DialogBody.plainMessage(Component.text("歴代記録（プレイ時間順）", NamedTextColor.GOLD)));
+        ranking.stream().limit(DIALOG_RECORD_LIMIT)
+                .forEach(record -> body.add(DialogBody.plainMessage(record.toComponent(), RECORD_LINE_WIDTH)));
+        return body;
     }
 
     private void showPendingNotice(Player player) {
@@ -152,7 +255,7 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
         DialogBase base = DialogBase.builder(title)
                 .body(List.of(
                         DialogBody.plainMessage(notice),
-                        DialogBody.plainMessage(Component.text("ここは新しいワールドです。"))))
+                        DialogBody.plainMessage(Component.text("ここは新しいワールドです。歴代記録は /records で見られます。"))))
                 .build();
         player.showDialog(Dialog.create(factory -> factory.empty().base(base).type(DialogType.notice())));
     }
@@ -163,11 +266,13 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
                 .action(DialogAction.staticAction(ClickEvent.runCommand("/nextworld")))
                 .build();
         ActionButton watch = ActionButton.builder(Component.text("このまま観戦する")).build();
+        List<DialogBody> body = new ArrayList<>();
+        body.add(DialogBody.plainMessage(message));
+        body.addAll(createRecordBody());
+        body.add(DialogBody.plainMessage(Component.text(
+                "「次の世界へ」を押すと、このワールドを削除して再起動します。全員が切断されるので、30秒ほど待って繋ぎ直してください。")));
         DialogBase base = DialogBase.builder(Component.text("このワールドは終了しました", NamedTextColor.RED))
-                .body(List.of(
-                        DialogBody.plainMessage(message),
-                        DialogBody.plainMessage(Component.text(
-                                "「次の世界へ」を押すと、このワールドを削除して再起動します。全員が切断されるので、30秒ほど待って繋ぎ直してください。"))))
+                .body(body)
                 .build();
         return Dialog.create(factory -> factory.empty().base(base).type(DialogType.confirmation(next, watch)));
     }
@@ -196,7 +301,6 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
     }
 
     private void loadState() {
-        String currentWorld = Bukkit.getWorlds().get(0).getUID().toString();
         if (!stateFile.exists()) {
             // 導入前からこのワールドで遊んでいる人も通知の対象にする
             for (OfflinePlayer player : Bukkit.getOfflinePlayers()) {
@@ -218,8 +322,9 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
                 .map(UUID::fromString)
                 .collect(Collectors.toSet());
         String savedMessage = state.getString("end-message");
-        if (currentWorld.equals(state.getString("world"))) {
+        if (worldId.equals(state.getString("world"))) {
             worldPlayers.addAll(savedPlayers);
+            activeSeconds = state.getLong("active-seconds");
             messageJson = savedMessage;
             if (messageJson != null) {
                 message = GsonComponentSerializer.gson().deserialize(messageJson);
@@ -235,7 +340,8 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
 
     private void saveState() {
         YamlConfiguration state = new YamlConfiguration();
-        state.set("world", Bukkit.getWorlds().get(0).getUID().toString());
+        state.set("world", worldId);
+        state.set("active-seconds", activeSeconds);
         state.set("end-message", messageJson);
         state.set("world-players", worldPlayers.stream().map(UUID::toString).toList());
         pendingNotices.forEach((player, notice) -> state.set("pending-notices." + player, notice));
@@ -244,6 +350,18 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
             state.save(stateFile);
         } catch (IOException e) {
             getLogger().severe("Could not save " + stateFile + ": " + e);
+        }
+    }
+
+    private World overworld() {
+        return Bukkit.getWorlds().get(0);
+    }
+
+    private record WorldRecord(int number, String messageJson, long days, long seconds, String date) {
+        Component toComponent() {
+            String summary = "第" + number + "世界 " + days + "日生存 / " + (seconds / 3600) + "時間" + (seconds % 3600 / 60)
+                    + "分 / " + date + " / ";
+            return Component.text(summary).append(GsonComponentSerializer.gson().deserialize(messageJson));
         }
     }
 }

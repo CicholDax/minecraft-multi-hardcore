@@ -5,6 +5,9 @@ const mc = require('minecraft-protocol');
 const fs = require('fs');
 const serverDir = path.resolve(process.argv[2]);
 const marker = path.join(serverDir, 'next-world.requested');
+const history = path.join(serverDir, 'plugins', 'MultiHardcoreDeathInfo', 'history.yml');
+const stateFile = path.join(serverDir, 'plugins', 'MultiHardcoreDeathInfo', 'state.yml');
+const yaml = file => [...fs.readFileSync(file, 'utf8').matchAll(/^ {2}'?(\d+)'?:[\s\S]*?days: (\d+)[\s\S]*?seconds: (\d+)/gm)].map(m => ({ number: +m[1], days: +m[2], seconds: +m[3] }));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const results = [];
 const check = (name, ok, extra = '') => { results.push(ok); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${extra}`); };
@@ -63,6 +66,9 @@ const spectators = async () => {
   a.run('nextworld'); await sleep(1500);
   check('/nextworld refused while world is alive', msgs.some(m => /system_chat BotA .*まだ続いています/.test(m)) && !fs.existsSync(marker));
   check('nobody kicked by refused /nextworld', !msgs.some(m => m.startsWith('kick_disconnect')));
+  a.run('records'); await sleep(800);
+  check('/records works with no records', msgs.some(m => /system_chat BotA .*まだ記録はありません/.test(m)));
+  await cmd('time add 72000');
   const killed = await cmd('damage BotA 1000 minecraft:fall', 2500);
   console.log('   ', killed.trim().split('\n').join('\n    '));
   check('#over flips to 1', /has 1 \[hc\.state\]/.test(await cmd('scoreboard players get #over hc.state')));
@@ -80,6 +86,13 @@ const spectators = async () => {
   await sleep(8000);
   const dlg = msgs.find(m => m.startsWith('show_dialog BotB')); console.log('    ' + (dlg || 'NO DIALOG').slice(0, 700));
   check('survivor gets dialog with next-world button', !!dlg && /次の世界へ/.test(dlg) && /nextworld/.test(dlg));
+  console.log('    ' + fs.readFileSync(history, 'utf8').slice(0, 200).replace(/\n/g, ' | '));
+  check('dialog shows this world record', !!dlg && /今回: /.test(dlg) && /第1世界 \d+日生存/.test(dlg));
+  check('in-game days recorded', /第1世界 [3-9]日生存/.test(dlg || ''));
+  check('no new-record banner for the first world', !!dlg && !/新記録/.test(dlg));
+  b.run('records'); await sleep(800);
+  check('/records lists the record', msgs.some(m => /system_chat BotB .*第1世界/.test(m)));
+  check('play time counted', yaml(history).some(r => r.seconds > 0), JSON.stringify(yaml(history)));
   check('dead player gets no dialog before respawn', !msgs.some(m => m.startsWith('show_dialog BotA')));
   a.respawn(); await sleep(1500);
   s = await spectators();
@@ -98,6 +111,7 @@ const spectators = async () => {
 
   await startServer();
   check('#over persists across restart', /has 1 \[hc\.state\]/.test(await cmd('scoreboard players get #over hc.state')));
+  check('restart does not duplicate the record', yaml(history).length === 1);
   check('plugin loaded', /Enabling MultiHardcoreDeathInfo/.test(log));
   check('no plugin errors', !/Could not load|Error occurred while enabling|MultiHardcoreDeathInfo.*(Exception|ERROR)/.test(log));
   const d = await join('BotD'); await sleep(5000);
@@ -147,15 +161,25 @@ const spectators = async () => {
   fs.rmSync(path.join(serverDir, 'world'), { recursive: true, force: true });
   await startServer();
   const e2 = await join('BotE'); await sleep(5000);
+  check('history survives world deletion', yaml(history).length === 2);
+  e2.quit(); await sleep(500);
+  await stopServer(); await sleep(1500);
+  const saved = Number(fs.readFileSync(stateFile, 'utf8').match(/active-seconds: (\d+)/)?.[1]);
+  check('play time saved on shutdown', saved >= 3, 'active-seconds=' + saved);
+  await startServer();
+  const e3 = await join('BotE'); await sleep(5000);
+  check('notice survives until shown: not shown twice', msgs.filter(m => /^show_dialog BotE /.test(m) && /前のワールド/.test(m)).length === 1);
   check('notice also after manual world delete', msgs.some(m => /^show_dialog BotE /.test(m) && /前のワールド/.test(m) && /death\.(attack\.fall|fell)/.test(m)));
 
   // 本番と同じ状態: データパックは終了済みだが、プラグインに死因の記録がない
   await cmd('scoreboard players set #over hc.state 1', 3000);
+  const third = yaml(history);
+  check('datapack-only end is recorded once', third.length === 3 && third[2].seconds >= saved, JSON.stringify(third.map(r => r.seconds)));
   const legacy = msgs.filter(m => m.startsWith('show_dialog BotE') && /次の世界へ/.test(m));
   check('ended world without recorded death still offers button', legacy.length === 1 && /死因は記録されていません/.test(legacy[0]));
   check('actionbar shown in that state', msgs.some(m => m.startsWith('action_bar BotE') && /死因は記録されていません/.test(m)));
   const off2 = log.length;
-  e2.run('nextworld');
+  e3.run('nextworld');
   for (let i = 0; i < 90 && !/Done \([\d.,]+s\)! For help/.test(log.slice(off2)); i++) await sleep(1000);
   check('/nextworld works in that state', /Done \([\d.,]+s\)! For help/.test(log.slice(off2)) && !fs.existsSync(marker));
   check('#over reset after that', /has 0 \[hc\.state\]/.test(await cmd('scoreboard players get #over hc.state')));
