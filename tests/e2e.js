@@ -34,7 +34,7 @@ function join(username) {
     const b = { quit: () => c.end(), respawn: () => c.write('client_command', { actionId: 0 }), run: command => c.write('chat_command', { command }), game: {} };
     for (const n of ['system_chat','set_title_text','set_title_subtitle','action_bar','sound_effect','show_dialog','kick_disconnect']) c.on(n, p => msgs.push(n + ' ' + username + ' ' + JSON.stringify(p)));
     c.on('position', p => c.write('teleport_confirm', { teleportId: p.teleportId }));
-    c.once('login', p => { b.game.hardcore = p.isHardcore; setTimeout(() => resolve(b), 1000); });
+    c.once('login', p => { b.game.hardcore = p.isHardcore; b.game.reducedDebugInfo = p.reducedDebugInfo; setTimeout(() => resolve(b), 1000); });
     c.once('error', reject); c.once('kicked', r => reject(new Error('kicked ' + r)));
     c.on('end', r => console.log('    [' + username + ' disconnected] ' + r));
   });
@@ -53,6 +53,10 @@ const spectators = async () => {
 
   const a = await join('BotA'); await sleep(4500); const b = await join('BotB'); await sleep(5000);
   check('server is hardcore', a.game.hardcore === true, `hardcore=${a.game.hardcore}`);
+  check('client is told to reduce debug info', a.game.reducedDebugInfo === true, `reducedDebugInfo=${a.game.reducedDebugInfo}`);
+  check('one sleeper is enough', /players_sleeping_percentage is currently set to .*1/.test(await cmd('gamerule players_sleeping_percentage')));
+  check('reduced debug info rule on', /reduced_debug_info is currently set to .*true/.test(await cmd('gamerule reduced_debug_info')));
+  check('locator bar rule off', /locator_bar is currently set to .*false/.test(await cmd('gamerule locator_bar')));
   check('nobody spectator before a death', (await spectators()) === '');
 
   check('no actionbar before a death', !msgs.some(m => m.startsWith('action_bar')));
