@@ -62,7 +62,7 @@ const nextWorld = async bot => {
   const a = await join('BotA'); await sleep(3000);
   // 誰もいないとチャンクが読み込まれず確かめられないので、入ってから見る
   check('the block is an ender chest', await isChest(first));
-  check('join message tells where the chest is', msgs.some(m => /system_chat BotA .*エンダーチェストは.*にあります/.test(m)));
+  check('join message says ender chests carry over', msgs.filter(m => /system_chat BotA .*スポーン地点の近くにエンダーチェストがひとつ置かれています/.test(m)).length === 1);
   await cmd(`tp BotA ${x - 0.5} ${y} ${z + 0.5} -90 0`, 1500);
   a.client.write('position_look', { x: x - 0.5, y, z: z + 0.5, yaw: -90, pitch: 0, flags: { onGround: true, hasHorizontalCollision: false } });
   await sleep(500);
@@ -95,7 +95,7 @@ const nextWorld = async bot => {
   check('online player: diamonds carried over', /\{Slot: 0b, id: "minecraft:diamond", count: 5\}/.test(items), items.slice(0, 300));
   check('online player: enchanted sword in slot 26', /Slot: 26b, id: "minecraft:diamond_sword".*"minecraft:sharpness": 5/.test(items));
   check('normal inventory is not carried over', !/gold_ingot/.test(await cmd('data get entity BotA Inventory')));
-  check('player is told about the carry-over', msgs.slice(before).some(m => /system_chat BotA .*引き継ぎました/.test(m) && /2/.test(m)));
+  check('player is told once in the new world', msgs.slice(before).filter(m => /system_chat BotA .*引き継がれます/.test(m)).length === 1);
 
   const b2 = await join('BotB'); await sleep(2000);
   items = await enderItems('BotB');
@@ -108,7 +108,7 @@ const nextWorld = async bot => {
   const a3 = await join('BotA'); await sleep(2000);
   items = await enderItems('BotA');
   check('rejoin in the same world keeps the current contents', /minecraft:dirt/.test(items) && !/minecraft:diamond"/.test(items));
-  check('no carry-over message on rejoin', !msgs.slice(before).some(m => /system_chat BotA .*引き継ぎました/.test(m)));
+  check('no message on rejoin', !msgs.slice(before).some(m => /system_chat BotA .*引き継がれます/.test(m)));
 
   // 再起動しても (ワールドは同じ) 戻さない・新しく置かない
   a3.quit(); b2.quit(); await sleep(1000);

@@ -79,15 +79,7 @@ final class EnderChestCarryOver implements Listener {
         }
         store(player);
         write();
-        if (restored > 0) {
-            player.sendMessage(Component.text("前のワールドのエンダーチェストの中身（" + restored + "スタック）を引き継ぎました。",
-                    NamedTextColor.LIGHT_PURPLE));
-        }
-        String where = data.getString("chest." + worldId);
-        if (where != null) {
-            player.sendMessage(Component.text("エンダーチェストは" + where + "にあります。中身は次のワールドにも引き継がれます。",
-                    NamedTextColor.GRAY));
-        }
+        player.sendMessage(Component.text("新しい世界のはじまりには、スポーン地点の近くにエンダーチェストがひとつ置かれています。中身は前の世界から引き継がれます。", NamedTextColor.LIGHT_PURPLE));
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
@@ -161,10 +153,10 @@ final class EnderChestCarryOver implements Listener {
             facing.setFacing(BlockFace.WEST);
             block.setBlockData(facing);
         }
-        String where = "スポーン地点から東へ" + offset + "ブロックの所";
+        String where = block.getX() + " " + block.getY() + " " + block.getZ();
         data.set("chest." + worldId, where);
         write();
-        plugin.getLogger().info("Placed an ender chest at " + block.getX() + " " + block.getY() + " " + block.getZ());
+        plugin.getLogger().info("Placed an ender chest at " + where);
     }
 
     private static boolean isEmpty(ItemStack[] contents) {
