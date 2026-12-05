@@ -4,6 +4,6 @@ scoreboard objectives add hc.state dummy
 scoreboard players add #over hc.state 0
 # 1人でも寝れば夜が明ける
 gamerule players_sleeping_percentage 1
-# F3の座標を隠し、他の人の位置が分かるバーを消す
-gamerule reduced_debug_info true
-gamerule locator_bar false
+# F3の座標と、他の人の方向が分かるロケーターバーは使える状態にする
+gamerule reduced_debug_info false
+gamerule locator_bar true
