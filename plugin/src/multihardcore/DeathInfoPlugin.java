@@ -69,6 +69,7 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
     private Component message;
     private long endedAtMillis;
     private boolean resetting;
+    private EnderChestCarryOver enderChests;
 
     @Override
     public void onEnable() {
@@ -76,6 +77,8 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
         historyFile = new File(getDataFolder(), "history.yml");
         worldId = overworld().getUID().toString();
         loadState();
+        enderChests = new EnderChestCarryOver(this, worldId);
+        enderChests.enable();
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getScheduler().runTaskTimer(this, this::update, 0L, UPDATE_INTERVAL_TICKS);
     }
@@ -83,6 +86,9 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
     @Override
     public void onDisable() {
         saveState();
+        if (enderChests != null) {
+            enderChests.saveAll();
+        }
     }
 
     @EventHandler
@@ -290,6 +296,7 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
         }
         resetting = true;
         getLogger().info(requester.getName() + " requested the next world");
+        enderChests.saveAll();
         Component kickMessage = Component.text("新しいワールドを準備しています。30秒ほど待って繋ぎ直してください。");
         for (Player player : Bukkit.getOnlinePlayers()) {
             // この場にいる人は切断メッセージで分かるので、次回の通知は出さない

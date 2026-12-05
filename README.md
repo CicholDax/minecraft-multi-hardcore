@@ -8,6 +8,8 @@
 - 終了後は「次の世界へ」ボタンの画面を出します。押すか `/nextworld` を実行すると、全員が切断され、ワールドを削除して新しいワールドで自動的に再起動します。
 - 前のワールドで遊んでいて、切り替え時にオフラインだった人には、次のログイン時に死因を1回だけ知らせます。
 - 終わったワールドの記録（生存日数、プレイ時間、死因、日付）を残し、終了画面と `/records` で見られます。順位はプレイ時間順で、記録は `plugins/MultiHardcoreDeathInfo/history.yml` に保存します。
+- エンダーチェストの中身だけは、ワールドが作り直されても各プレイヤーに引き継ぎます。中身は `plugins/MultiHardcoreDeathInfo/enderchests.yml` に保存し（退出時、1分ごと、切り替え直前、停止時）、新しいワールドに初めて入ったときに戻します。普通のインベントリは引き継ぎません。
+- 新しいワールドでは、初期スポーン地点の東にエンダーチェストを1つ置きます。スポーン保護（`spawn-protection`）の範囲内だと OP 以外は開けないため、その1ブロック外側（既定の 16 なら東へ 17 ブロック）に置き、場所はログイン時にチャットで知らせます。
 - 1人でもベッドで寝れば夜が明けます（`players_sleeping_percentage` を起動時に 1 に設定）。
 - F3 画面の座標などを隠します（`reduced_debug_info`）。クライアント側の Mod までは防げません。
 - 他のプレイヤーの方向を示すロケーターバーを無効にします（`locator_bar`）。
@@ -17,7 +19,7 @@
 | パス | 役割 |
 |---|---|
 | `datapack/multi_hardcore` | 死亡の検知と全員のスペクテイター化。`start.bat` が起動のたびに `world/datapacks` へコピーする |
-| `plugin/src` | 死因の表示、ボタン、前のワールドの通知（`plugins/MultiHardcoreDeathInfo/state.yml` に状態を保存） |
+| `plugin/src` | 死因の表示、ボタン、前のワールドの通知（`plugins/MultiHardcoreDeathInfo/state.yml` に状態を保存）、エンダーチェストの引き継ぎ（`EnderChestCarryOver.java`） |
 | `start.bat` | 起動。`next-world.requested` があればワールドを消して再起動する |
 | `reset-world.bat` | サーバーを止めた状態で手動リセット |
 | `build.bat` | プラグインをビルドして `plugins` に入れる |
@@ -36,7 +38,7 @@ Java 25 以降（JDK）が必要です。
 6. `build.bat` を実行します。
 7. `start.bat` で起動します。接続先は `localhost:25566` です。
 
-Paper を更新したときは、`build.bat` 冒頭のバージョン、`plugin/src/plugin.yml` の `api-version`、`datapack/multi_hardcore/pack.mcmeta` の `min_format` と `max_format` も合わせて更新してください。
+Paper を更新したときは、`build.bat` 冒頭のバージョン（Paper API、Adventure、Guava）、`plugin/src/plugin.yml` の `api-version`、`datapack/multi_hardcore/pack.mcmeta` の `min_format` と `max_format` も合わせて更新してください。
 
 ## テスト
 
@@ -47,6 +49,8 @@ cd tests
 npm ci
 node setup.js <空のテスト用フォルダ>
 node e2e.js <テスト用フォルダ>
+node setup.js <別の空のテスト用フォルダ>
+node enderchest-test.js <そのフォルダ>
 node reset-world-test.js <空の一時フォルダ>
 ```
 

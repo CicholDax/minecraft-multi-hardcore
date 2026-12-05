@@ -5,6 +5,7 @@ REM Run start.bat once first: Paper extracts the libraries used here on first la
 REM Update these when upgrading Paper.
 set "PAPER_API=26.3.build.133-alpha"
 set "ADVENTURE=5.2.0"
+set "GUAVA=33.6.0-jre"
 
 cd /d "%~dp0"
 
@@ -19,6 +20,7 @@ set "CP=%CP%;%L%\net\kyori\examination-api\1.3.0\examination-api-1.3.0.jar"
 set "CP=%CP%;%L%\net\kyori\option\1.1.0\option-1.1.0.jar"
 set "CP=%CP%;%L%\net\md-5\bungeecord-chat\1.21-R0.2-deprecated+build.21\bungeecord-chat-1.21-R0.2-deprecated+build.21.jar"
 set "CP=%CP%;%L%\org\jspecify\jspecify\1.0.0\jspecify-1.0.0.jar"
+set "CP=%CP%;%L%\com\google\guava\guava\%GUAVA%\guava-%GUAVA%.jar"
 
 if not exist "%L%\io\papermc\paper\paper-api\%PAPER_API%\" (
   echo [ERROR] paper-api %PAPER_API% was not found. Run start.bat once, or update PAPER_API.
@@ -30,7 +32,7 @@ set "JAR=%OUT%\MultiHardcoreDeathInfo.jar"
 if exist "%OUT%\" rmdir /s /q "%OUT%"
 mkdir "%OUT%\classes"
 
-javac -nowarn --release 25 -encoding UTF-8 -cp "%CP%" -d "%OUT%\classes" "plugin\src\multihardcore\DeathInfoPlugin.java"
+javac -nowarn --release 25 -encoding UTF-8 -cp "%CP%" -d "%OUT%\classes" "plugin\src\multihardcore\DeathInfoPlugin.java" "plugin\src\multihardcore\EnderChestCarryOver.java"
 if errorlevel 1 (
   echo [ERROR] Compilation failed.
   exit /b 1
