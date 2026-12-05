@@ -73,7 +73,7 @@ Paper を更新したときは、`build.bat` 冒頭のバージョン（Paper AP
 - ワールドやプレイヤー一覧、プラグインのデータは `compose.yaml` の隣の `data/` に置きます。移行は `data/` と `.env` を運ぶだけです。
 - ポートは 25565 で、公開するのはゲームのポートだけです。RCON はコンテナの中だけで使います（バックアップとヘルスチェック用）。
 - `/nextworld` のワールド削除と再起動はコンテナの中で行います。クラッシュやホストの再起動の後も自動で起動します。
-- 初回起動時に `docker/server.properties`（ハードコア、最大5人、ホワイトリスト有効）を `data/server.properties` にコピーします。以降は `data/server.properties` を編集します。
+- 初回起動時に `docker/server.properties`（ハードコア、最大5人、ホワイトリストなし）を `data/server.properties` にコピーします。以降は `data/server.properties` を編集します。
 - メモリは `.env` の `MEMORY`（既定 4G）、Discord の Bot トークンは `.env` の `DISCORDSRV_TOKEN` で渡します。`.env` はリポジトリに入れません。
 
 新しい Ubuntu 24.04 サーバーでは、リポジトリを置いて次を実行します。Docker、ファイアウォール（25565 を開ける）、SSH の鍵認証のみ化、自動セキュリティ更新（必要なら 05:00 に再起動）、スワップ、6時間ごとのバックアップ（`/var/backups/multi-hardcore`、7日保存）を設定し、`/opt/multi-hardcore` に配置します。
