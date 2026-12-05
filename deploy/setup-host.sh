@@ -78,7 +78,7 @@ sysctl -q --system
 # ---- App files ----
 mkdir -p "$APP_DIR/data"
 if [ "$SRC_DIR" != "$APP_DIR" ]; then
-  rsync -a --delete --exclude data --exclude .env --exclude .git "$SRC_DIR/" "$APP_DIR/"
+  rsync -a --delete --exclude /data --exclude /.env --exclude /.git "$SRC_DIR/" "$APP_DIR/"
 fi
 chown 1500:1500 "$APP_DIR/data"
 chmod 750 "$APP_DIR/data"

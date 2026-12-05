@@ -51,6 +51,8 @@ RUN apt-get update \
 COPY --from=build /build/paper.jar /opt/mc/paper.jar
 COPY --from=build /build/out/*.jar /opt/mc/plugins/
 COPY datapack /opt/mc/datapack
+# Fail the build if the datapack arrived without its functions (death detection and game rules live there)
+RUN test -f /opt/mc/datapack/multi_hardcore/data/multi_hardcore/function/load.mcfunction
 COPY docker/server.properties /opt/mc/server.properties.default
 COPY --from=build /build/rcon /opt/mc/rcon
 COPY docker/entrypoint.sh docker/rcon.sh /opt/mc/
