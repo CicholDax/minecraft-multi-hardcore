@@ -13,6 +13,31 @@
 - 1人でもベッドで寝れば夜が明けます（`players_sleeping_percentage` を起動時に 1 に設定）。
 - F3 画面の座標などを隠します（`reduced_debug_info`）。クライアント側の Mod までは防げません。
 - 他のプレイヤーの方向を示すロケーターバーを無効にします（`locator_bar`）。
+- ランキング用に、プレイ時間・ダイヤ採掘数（深層岩を含む）・死亡回数をプレイヤーごとに `plugins/MultiHardcoreDeathInfo/stats.yml` へ写しておき（退出時、1分ごと、切り替え直前、停止時）、違うワールドで起動したら前のワールドの分を累計に足します。
+
+## Discord 連携
+
+[DiscordSRV](https://modrinth.com/plugin/discordsrv) と自作プラグインで、Discord サーバーとつなぎます。DiscordSRV が無ければ自作プラグインは Discord 連携なしで動きます。
+
+- Bot が入っている Discord サーバーに、初回起動時に「EXHC」カテゴリと次のチャンネルを作ります（同じ名前があればそれを使います）。
+  - `#お知らせ`: ワールドの開始と終了（死因、生存日数、プレイ時間）。書き込みは Bot のみ
+  - `#マイクラチャット`: ゲーム内チャットとの双方向同期、参加・退出・死亡・進捗（DiscordSRV）
+  - `#ランキング`: 今のワールドと累計のランキング。1つのメッセージを5分ごとに書き換えます。書き込みは Bot のみ
+  - `#コンソール`: サーバーのログとコマンド（DiscordSRV）。管理者だけが見られます。初回は作成後の再起動から有効になります
+- Discord で `/ranking` を実行すると、本人にだけランキングを表示します。
+- チャンネル ID は `plugins/MultiHardcoreDeathInfo/discord.yml` に保存し、チャット同期とコンソールの ID を DiscordSRV の `config.yml` に書き込みます。
+
+### 準備
+
+1. [Discord Developer Portal](https://discord.com/developers/applications) で Bot を作り、「Message Content Intent」と「Server Members Intent」を ON にします。
+2. 「OAuth2 → URL Generator」で `bot` と `applications.commands`、権限は「チャンネルの管理」「メッセージを送信」「メッセージ履歴を読む」「埋め込みリンク」「Webhookの管理」を選び、Discord サーバーに招待します。Bot は1つの Discord サーバーにだけ入れてください。
+3. トークンを `plugins/DiscordSRV/.token` に保存します。リポジトリには入りません。Docker などでは環境変数 `DISCORDSRV_TOKEN` でも渡せます。
+
+```powershell
+New-Item -ItemType Directory -Force plugins\DiscordSRV | Out-Null; Read-Host "トークン" | Set-Content -NoNewline -Encoding ascii plugins\DiscordSRV\.token
+```
+
+`build.bat` が DiscordSRV を `plugins` にダウンロードします（コンパイルにも使います）。
 
 ## 構成
 
@@ -22,7 +47,8 @@
 | `plugin/src` | 死因の表示、ボタン、前のワールドの通知（`plugins/MultiHardcoreDeathInfo/state.yml` に状態を保存）、エンダーチェストの引き継ぎ（`EnderChestCarryOver.java`） |
 | `start.bat` | 起動。`next-world.requested` があればワールドを消して再起動する |
 | `reset-world.bat` | サーバーを止めた状態で手動リセット |
-| `build.bat` | プラグインをビルドして `plugins` に入れる |
+| `plugin/src/multihardcore/PlayerStats.java`, `DiscordBridge.java` | ランキング用の統計の保存と、Discord への通知・ランキング |
+| `build.bat` | プラグインをビルドして `plugins` に入れる（DiscordSRV が無ければダウンロードする） |
 | `server.properties.example` | サーバー設定（`hardcore=true`, `difficulty=hard`, ポート 25566） |
 | `tests` | ボットによる動作テスト |
 

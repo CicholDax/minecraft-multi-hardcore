@@ -14,6 +14,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -22,6 +23,8 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import net.kyori.adventure.translation.GlobalTranslator;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.World;
@@ -70,6 +73,10 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
     private long endedAtMillis;
     private boolean resetting;
     private EnderChestCarryOver enderChests;
+    private PlayerStats stats;
+    private DiscordNotifier discord;
+    // 前回と違うワールドで起動した（Discord に開始を知らせる）
+    private boolean newWorld;
 
     @Override
     public void onEnable() {
@@ -79,6 +86,12 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
         loadState();
         enderChests = new EnderChestCarryOver(this, worldId);
         enderChests.enable();
+        stats = new PlayerStats(this, worldId);
+        stats.enable();
+        discord = createDiscordNotifier();
+        if (discord != null && newWorld) {
+            discord.worldStarted(loadRecords().size() + 1);
+        }
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getScheduler().runTaskTimer(this, this::update, 0L, UPDATE_INTERVAL_TICKS);
     }
@@ -88,6 +101,12 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
         saveState();
         if (enderChests != null) {
             enderChests.saveAll();
+        }
+        if (stats != null) {
+            stats.saveAll();
+        }
+        if (discord != null) {
+            discord.disable();
         }
     }
 
@@ -112,6 +131,7 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
         endedAtMillis = System.currentTimeMillis();
         recordEnd();
         saveState();
+        notifyEnd(deathMessage);
     }
 
     @EventHandler
@@ -171,6 +191,7 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
         messageJson = GsonComponentSerializer.gson().serialize(message);
         recordEnd();
         saveState();
+        notifyEnd(message);
     }
 
     private void countActiveTime() {
@@ -297,6 +318,7 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
         resetting = true;
         getLogger().info(requester.getName() + " requested the next world");
         enderChests.saveAll();
+        stats.saveAll();
         Component kickMessage = Component.text("新しいワールドを準備しています。30秒ほど待って繋ぎ直してください。");
         for (Player player : Bukkit.getOnlinePlayers()) {
             // この場にいる人は切断メッセージで分かるので、次回の通知は出さない
@@ -339,6 +361,7 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
             return;
         }
         // ワールドが作り直された: ボタンでも reset-world.bat でもここを通る
+        newWorld = true;
         for (UUID player : savedPlayers) {
             pendingNotices.put(player, savedMessage != null ? savedMessage : UNKNOWN_END_JSON);
         }
@@ -358,6 +381,30 @@ public final class DeathInfoPlugin extends JavaPlugin implements Listener {
         } catch (IOException e) {
             getLogger().severe("Could not save " + stateFile + ": " + e);
         }
+    }
+
+    // DiscordSRV が入っているときだけ Discord に通知する。無ければ DiscordBridge クラスは読み込まない
+    private DiscordNotifier createDiscordNotifier() {
+        if (!getServer().getPluginManager().isPluginEnabled("DiscordSRV")) {
+            return null;
+        }
+        try {
+            return (DiscordNotifier) Class.forName("multihardcore.DiscordBridge")
+                    .getConstructor(JavaPlugin.class, PlayerStats.class, int.class)
+                    .newInstance(this, stats, loadRecords().size() + 1);
+        } catch (ReflectiveOperationException | LinkageError e) {
+            getLogger().severe("Could not start the Discord integration: " + e);
+            return null;
+        }
+    }
+
+    private void notifyEnd(Component deathMessage) {
+        if (discord == null) {
+            return;
+        }
+        // サーバーには英語の訳しか無いので英語で出す
+        String text = PlainTextComponentSerializer.plainText().serialize(GlobalTranslator.render(deathMessage, Locale.US));
+        discord.worldEnded(loadRecords().size(), text, overworld().getFullTime() / TICKS_PER_DAY, activeSeconds);
     }
 
     private World overworld() {
