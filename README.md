@@ -64,7 +64,34 @@ Java 25 以降（JDK）が必要です。
 6. `build.bat` を実行します。
 7. `start.bat` で起動します。接続先は `localhost:25566` です。
 
-Paper を更新したときは、`build.bat` 冒頭のバージョン（Paper API、Adventure、Guava）、`plugin/src/plugin.yml` の `api-version`、`datapack/multi_hardcore/pack.mcmeta` の `min_format` と `max_format` も合わせて更新してください。
+Paper を更新したときは、`build.bat` 冒頭のバージョン（Paper API、Adventure、Guava）、`plugin/src/plugin.yml` の `api-version`、`datapack/multi_hardcore/pack.mcmeta` の `min_format` と `max_format` も合わせて更新してください。Docker 版は `docker/Dockerfile` の `PAPER_BUILD` と `PAPER_SHA256`（DiscordSRV を更新したときは `DISCORDSRV_*`）を更新します。
+
+## Docker でのサーバー運用（Linux）
+
+`compose.yaml` と `docker/` で、Paper、自作プラグイン、DiscordSRV、データパックを1つのイメージにまとめます。x86_64 と arm64（Oracle Cloud の A1 など）の両方で動きます。
+
+- ワールドやプレイヤー一覧、プラグインのデータは `compose.yaml` の隣の `data/` に置きます。移行は `data/` と `.env` を運ぶだけです。
+- ポートは 25565 で、公開するのはゲームのポートだけです。RCON はコンテナの中だけで使います（バックアップとヘルスチェック用）。
+- `/nextworld` のワールド削除と再起動はコンテナの中で行います。クラッシュやホストの再起動の後も自動で起動します。
+- 初回起動時に `docker/server.properties`（ハードコア、最大5人、ホワイトリスト有効）を `data/server.properties` にコピーします。以降は `data/server.properties` を編集します。
+- メモリは `.env` の `MEMORY`（既定 4G）、Discord の Bot トークンは `.env` の `DISCORDSRV_TOKEN` で渡します。`.env` はリポジトリに入れません。
+
+新しい Ubuntu 24.04 サーバーでは、リポジトリを置いて次を実行します。Docker、ファイアウォール（25565 を開ける）、SSH の鍵認証のみ化、自動セキュリティ更新（必要なら 05:00 に再起動）、スワップ、6時間ごとのバックアップ（`/var/backups/multi-hardcore`、7日保存）を設定し、`/opt/multi-hardcore` に配置します。
+
+```
+sudo sh deploy/setup-host.sh
+cd /opt/multi-hardcore
+sudo docker compose up -d --build
+```
+
+よく使う操作:
+
+```
+sudo docker compose logs -f mc                                   # ログ
+sudo docker compose exec mc /opt/mc/rcon.sh "whitelist add Steve" # コマンド実行
+sudo docker attach mc                                            # コンソール（Ctrl-P Ctrl-Q で抜ける）
+sudo systemctl start mc-backup.service                           # 今すぐバックアップ
+```
 
 ## テスト
 

@@ -1,0 +1,38 @@
+# Multi Hardcore server on Docker.
+#   docker compose up -d --build     build and start (starts again on boot and after a crash)
+#   docker compose logs -f mc        follow the server log
+#   docker compose exec mc /opt/mc/rcon.sh "whitelist add Steve"   run a console command
+#   docker attach mc  (leave with Ctrl-P Ctrl-Q)                   interactive console
+# Server data (world, player lists, plugin data) lives in ./data next to this file.
+name: multi-hardcore
+
+services:
+  mc:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: multi-hardcore:latest
+    container_name: mc
+    init: true
+    restart: unless-stopped
+    stdin_open: true
+    tty: true
+    stop_grace_period: 2m
+    ports:
+      # Only the game port is published. RCON stays inside the container.
+      - "25565:25565/tcp"
+    environment:
+      EULA: "true"
+      MEMORY: ${MEMORY:-4G}
+      TZ: ${TZ:-Asia/Tokyo}
+    # Secrets such as DISCORDSRV_TOKEN go in .env (never committed); see .env.example
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "5"

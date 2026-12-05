@@ -1,0 +1,5 @@
+# Only the sources the image needs are sent to the Docker build
+*
+!docker/
+!plugin/src/
+!datapack/

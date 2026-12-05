@@ -7,6 +7,13 @@
 !reset-world.bat
 !build.bat
 !server.properties.example
+!compose.yaml
+!.env.example
+!.dockerignore
+!docker/
+!docker/**
+!deploy/
+!deploy/**
 !datapack/
 !datapack/**
 !plugin/

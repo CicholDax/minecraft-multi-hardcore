@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up the Multi Hardcore server data
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/multi-hardcore/deploy/backup.sh /opt/multi-hardcore /var/backups/multi-hardcore
+Nice=10
+IOSchedulingClass=idle
