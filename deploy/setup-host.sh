@@ -1,19 +1,20 @@
 #!/bin/sh
 # One-time (re-runnable) setup of an Ubuntu 24.04 host for the Multi Hardcore server.
-# Run as root from the repository copy on the host:  sudo sh deploy/setup-host.sh
+# Clone the repository to /opt/multi-hardcore first (see README), then run from there:
+#   sudo sh /opt/multi-hardcore/deploy/setup-host.sh
 # - Docker from the Ubuntu archive (so unattended security updates cover it)
 # - opens 25565/tcp in the OS firewall (Oracle Cloud images reject everything except SSH)
 # - SSH: keys only, no root login
 # - automatic security updates with a reboot at 05:00 when needed
 # - 2GB swap as a safety net, timezone Asia/Tokyo
-# - installs the app into /opt/multi-hardcore and the 6-hourly backup timer
+# - prepares data/ and .env in /opt/multi-hardcore and the 6-hourly backup timer
 set -eu
 
 APP_DIR=/opt/multi-hardcore
-SRC_DIR=$(cd "$(dirname "$0")/.." && pwd)
 GAME_PORT=25565
 
 [ "$(id -u)" -eq 0 ] || { echo "Run as root (sudo)." >&2; exit 1; }
+[ -d "$APP_DIR/.git" ] || { echo "Clone the repository to $APP_DIR first (see README)." >&2; exit 1; }
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
@@ -84,17 +85,14 @@ echo 'vm.swappiness=10' >/etc/sysctl.d/60-multi-hardcore.conf
 sysctl -q --system
 
 # ---- App files ----
+# data/ and .env are not tracked by Git: a pull never touches them
 mkdir -p "$APP_DIR/data"
-if [ "$SRC_DIR" != "$APP_DIR" ]; then
-  rsync -a --delete --exclude /data --exclude /.env --exclude /.git "$SRC_DIR/" "$APP_DIR/"
-fi
 chown 1500:1500 "$APP_DIR/data"
 chmod 750 "$APP_DIR/data"
 if [ ! -f "$APP_DIR/.env" ]; then
   cp "$APP_DIR/.env.example" "$APP_DIR/.env"
 fi
 chmod 600 "$APP_DIR/.env"
-chmod 755 "$APP_DIR/deploy/backup.sh"
 
 # ---- Backups ----
 install -m 644 "$APP_DIR/deploy/mc-backup.service" /etc/systemd/system/mc-backup.service
@@ -102,4 +100,4 @@ install -m 644 "$APP_DIR/deploy/mc-backup.timer" /etc/systemd/system/mc-backup.t
 systemctl daemon-reload
 systemctl enable --now mc-backup.timer
 
-echo "Host ready. Start the server with: cd $APP_DIR && sudo docker compose up -d --build"
+echo "Host ready. Start the server with: sh $APP_DIR/deploy/deploy.sh"

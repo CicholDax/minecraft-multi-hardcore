@@ -75,12 +75,29 @@ Paper を更新したときは、`build.bat` 冒頭のバージョン（Paper AP
 - 初回起動時に `docker/server.properties`（ハードコア、最大5人、ホワイトリストなし）を `data/server.properties` にコピーします。以降は `data/server.properties` を編集します。
 - メモリは `.env` の `MEMORY`（既定 4G）、Discord の Bot トークンは `.env` の `DISCORDSRV_TOKEN` で渡します。`.env` はリポジトリに入れません。
 
-新しい Ubuntu 24.04 サーバーでは、リポジトリを置いて次を実行します。Docker、ファイアウォール（25565 を開ける）、SSH の鍵認証のみ化、自動セキュリティ更新（必要なら 05:00 に再起動）、スワップ、6時間ごとのバックアップ（`/var/backups/multi-hardcore`、7日保存）を設定し、`/opt/multi-hardcore` に配置します。
+サーバーの `/opt/multi-hardcore` はこのリポジトリの main のクローンです。`data/` と `.env` は Git の管理外なので、pull しても消えません。サーバーにはこのリポジトリを読むだけの Deploy key（`~/.ssh/github-deploy`）を置いています。
+
+### デプロイ
+
+変更は必ず main にプッシュしてから、サーバーで次を実行します。main を pull してイメージをビルドし、イメージが変わったときだけ再起動します（プレイヤーがいれば30秒前にゲーム内で予告します）。
 
 ```
-sudo sh deploy/setup-host.sh
-cd /opt/multi-hardcore
-sudo docker compose up -d --build
+sh /opt/multi-hardcore/deploy/deploy.sh
+```
+
+PC からなら `ssh -i <秘密鍵> ubuntu@<サーバー> sh /opt/multi-hardcore/deploy/deploy.sh` です。サーバー上でファイルを直接編集すると、デプロイは止まります（リポジトリ側で直してください）。
+
+### 新しいサーバーの準備（Ubuntu 24.04）
+
+1. サーバーで鍵を作り（`ssh-keygen -t ed25519 -f ~/.ssh/github-deploy -N ""`）、公開鍵を GitHub のリポジトリの Settings → Deploy keys に読み取り専用で登録します。
+2. クローンして初期設定をします。Docker、ファイアウォール（25565 を開ける）、SSH の鍵認証のみ化、自動セキュリティ更新（必要なら 05:00 に再起動）、スワップ、6時間ごとのバックアップ（`/var/backups/multi-hardcore`、7日保存、合計20GBまで）を設定します。
+
+```
+sudo install -d -o ubuntu -g ubuntu /opt/multi-hardcore
+GIT_SSH_COMMAND="ssh -i ~/.ssh/github-deploy" git clone git@github.com:CicholDax/minecraft-multi-hardcore.git /opt/multi-hardcore
+git -C /opt/multi-hardcore config core.sshCommand "ssh -i ~/.ssh/github-deploy"
+sudo sh /opt/multi-hardcore/deploy/setup-host.sh
+sh /opt/multi-hardcore/deploy/deploy.sh
 ```
 
 よく使う操作:
