@@ -66,6 +66,14 @@ Unattended-Upgrade::Remove-Unused-Dependencies "true";
 EOF
 systemctl enable --now unattended-upgrades
 
+# ---- Cap the system journal (default allows up to 4GB) ----
+mkdir -p /etc/systemd/journald.conf.d
+cat >/etc/systemd/journald.conf.d/60-multi-hardcore.conf <<'EOF'
+[Journal]
+SystemMaxUse=500M
+EOF
+systemctl restart systemd-journald
+
 # ---- Swap (safety net; the Java heap itself is fixed) ----
 if ! swapon --show | grep -q /swapfile; then
   [ -f /swapfile ] || { fallocate -l 2G /swapfile; chmod 600 /swapfile; mkswap /swapfile; }

@@ -48,4 +48,18 @@ resume
 trap - EXIT
 
 find "$DEST" -name 'mc-*.tar.zst' -mtime +"$KEEP_DAYS" -delete
+# Also cap the total size: drop the oldest archives (always keeping the newest one)
+MAX_TOTAL_MB=${MAX_TOTAL_MB:-20480}
+while [ "$(du -sm "$DEST" | cut -f1)" -gt "$MAX_TOTAL_MB" ] && [ "$(ls -1 "$DEST"/mc-*.tar.zst | wc -l)" -gt 1 ]; do
+  oldest=$(ls -1 "$DEST"/mc-*.tar.zst | head -n 1)
+  echo "Backups over ${MAX_TOTAL_MB}MB: removing $oldest"
+  rm -f "$oldest"
+done
 echo "Backed up to $ARCHIVE ($(du -h "$ARCHIVE" | cut -f1))"
+
+# ---- Housekeeping, so nothing keeps growing while the server is left alone ----
+# Paper keeps every day's log forever: keep 30 days
+find "$APP_DIR/data/logs" -name '*.log.gz' -mtime +30 -delete 2>/dev/null || true
+find "$APP_DIR/data/crash-reports" -type f -mtime +30 -delete 2>/dev/null || true
+# Old images, stopped containers and build cache left by redeploys (older than a week)
+docker system prune -f --filter until=168h >/dev/null || true
