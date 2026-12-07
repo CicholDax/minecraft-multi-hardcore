@@ -5,6 +5,10 @@ const fs = require('fs');
 const mc = require('minecraft-protocol');
 const serverDir = path.resolve(process.argv[2]);
 const saveFile = path.join(serverDir, 'plugins', 'MultiHardcoreDeathInfo', 'enderchests.yml');
+// The test server port comes from its server.properties (setup.js uses 25567)
+const port = Number(fs.readFileSync(path.join(serverDir, 'server.properties'), 'latin1').match(/^server-port=(\d+)/m)?.[1] || 25567);
+// Errors logged by the server thread or our own threads (other mods' worker warnings are ignored)
+const modErrors = s => /\[(Server thread|MultiHardcore-[a-z]+)\/ERROR\]|Exception in server tick loop|Could not (read|save)/.test(s);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const results = [];
 const check = (name, ok, extra = '') => { results.push(ok); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${extra}`); };
@@ -18,7 +22,8 @@ function startServer() {
     const onData = d => {
       const s = d.toString(); log += s;
       if (/Press any key/.test(s)) srv.stdin.write('\n');
-      if (/Done \([\d.,]+s\)! For help/.test(log)) resolve();
+      // The mod sets itself up right after "Done" (Fabric SERVER_STARTED): wait for it too
+      if (/Done \([\d.,]+s\)! For help/.test(log) && /Multi Hardcore: world/.test(log)) resolve();
     };
     srv.stdout.on('data', onData); srv.stderr.on('data', onData);
     srv.on('exit', c => reject(new Error('server exited ' + c)));
@@ -29,14 +34,26 @@ async function cmd(c, wait = 800) {
   const start = log.length; srv.stdin.write(c + '\n'); await sleep(wait);
   return plain(log.slice(start));
 }
-function join(username) {
+// Fabric sometimes leaves the very first connection after a start hanging: retry a stuck login
+async function join(username) {
+  for (let i = 0; ; i++) {
+    try { return await joinOnce(username); } catch (e) {
+      if (i >= 2 || !/login timeout/.test(e.message)) throw e;
+      console.log("    [" + username + " retry] " + e.message); await sleep(2000);
+    }
+  }
+}
+function joinOnce(username) {
   return new Promise((resolve, reject) => {
-    const c = mc.createClient({ host: '127.0.0.1', port: 25567, username, version: '1.21.11', auth: 'offline' });
+    const timer = setTimeout(() => { c.end(); reject(new Error("login timeout")); }, 20000);
+    const c = mc.createClient({ host: '127.0.0.1', port, username, version: '1.21.11', auth: 'offline' });
     const b = { quit: () => c.end(), run: command => c.write('chat_command', { command }), respawn: () => c.write('client_command', { actionId: 0 }), client: c };
     for (const n of ['system_chat', 'open_window', 'kick_disconnect']) c.on(n, p => msgs.push(n + ' ' + username + ' ' + JSON.stringify(p)));
     c.on('position', p => c.write('teleport_confirm', { teleportId: p.teleportId }));
+    // Fabric API pings the client during configuration; without the answer the server drops the bot
+    c.on('ping', p => c.write('pong', { id: p.id }));
     // player_loaded を送らないと、サーバーはブロックの操作を受け付けない
-    c.once('login', () => { c.write('player_loaded', {}); setTimeout(() => resolve(b), 1000); });
+    c.once('login', () => { clearTimeout(timer); c.write('player_loaded', {}); setTimeout(() => resolve(b), 1000); });
     c.once('error', reject); c.once('kicked', r => reject(new Error('kicked ' + r)));
   });
 }
@@ -52,7 +69,7 @@ const nextWorld = async bot => {
 
 (async () => {
   await startServer();
-  check('plugin loaded without errors', /Enabling MultiHardcoreDeathInfo/.test(log) && !/Error occurred while enabling|MultiHardcoreDeathInfo.*Exception/.test(log));
+  check('mod loaded without errors', /Multi Hardcore: world/.test(log) && !modErrors(log));
   const first = placed();
   check('ender chest placed in the new world', !!first, JSON.stringify(first));
   const [x, y, z] = first;
@@ -128,10 +145,15 @@ const nextWorld = async bot => {
   const a5 = await join('BotA'); await sleep(2000);
   items = await enderItems('BotA');
   check('carried over after manual world delete', /minecraft:dirt/.test(items) && /diamond_sword/.test(items));
-  check('no plugin errors', !/MultiHardcoreDeathInfo.*(Exception|SEVERE)|Could not (read|save)/.test(plain(log)));
+  check('no mod errors', !modErrors(plain(log)));
   a5.quit(); await sleep(500);
   await stopServer();
 
   console.log(`\n${results.filter(Boolean).length}/${results.length} passed`);
   process.exit(results.every(Boolean) ? 0 : 1);
-})().catch(e => { console.error('ERROR', e); console.error(log.slice(-3000)); try { srv.kill(); } catch {} process.exit(2); });
+})().catch(e => {
+  console.error('ERROR', e); console.error(log.slice(-3000));
+  // Ask the server to stop so no Java process is left behind holding the port
+  try { srv.stdin.write('stop\n'); } catch {}
+  setTimeout(() => { try { srv.kill(); } catch {} process.exit(2); }, 20000);
+});

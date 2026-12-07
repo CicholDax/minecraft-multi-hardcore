@@ -1,5 +1,6 @@
 #!/bin/sh
-# Back up the server data (worlds, player lists, plugin data such as ender chest carry-over).
+# Back up the server data (worlds, player lists, mod data such as ender chest carry-over).
+# Replays (data/recordings) are not backed up: they are kept for 7 days only and can be large.
 # Run by mc-backup.timer. Pauses saving through RCON while the archive is written.
 # Usage: backup.sh [app dir, default /opt/multi-hardcore] [backup dir, default /var/backups/multi-hardcore]
 set -eu
@@ -39,6 +40,8 @@ tar --zstd -cf "$ARCHIVE.part" -C "$APP_DIR" \
   --exclude=data/libraries --exclude=data/versions --exclude=data/cache \
   --exclude=data/logs --exclude=data/.rcon-password --exclude='data/plugins/*.jar' \
   --exclude='data/plugins/spark' --exclude='data/plugins/bStats' \
+  --exclude=data/mods --exclude=data/.fabric --exclude=data/server.jar \
+  --exclude=data/recordings \
   --warning=no-file-changed \
   data || [ $? -eq 1 ]
 mv "$ARCHIVE.part" "$ARCHIVE"
@@ -58,7 +61,7 @@ done
 echo "Backed up to $ARCHIVE ($(du -h "$ARCHIVE" | cut -f1))"
 
 # ---- Housekeeping, so nothing keeps growing while the server is left alone ----
-# Paper keeps every day's log forever: keep 30 days
+# The server keeps every day's log forever: keep 30 days
 find "$APP_DIR/data/logs" -name '*.log.gz' -mtime +30 -delete 2>/dev/null || true
 find "$APP_DIR/data/crash-reports" -type f -mtime +30 -delete 2>/dev/null || true
 # Old images, stopped containers and build cache left by redeploys (older than a week)

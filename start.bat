@@ -1,12 +1,12 @@
 @echo off
 setlocal enabledelayedexpansion
-REM ===== Paper Minecraft Server launcher =====
+REM ===== Fabric Minecraft Server launcher =====
 REM Memory allocation (Xmx=max, Xms=initial). Adjust to your PC's RAM.
 set MEMORY=6G
 
 cd /d "%~dp0"
 
-REM ===== Locate Java 25+ (Paper 26.x requires Java 25 or newer) =====
+REM ===== Locate Java 25+ (Minecraft 26.x requires Java 25 or newer) =====
 REM Does not rely on environment variables. Prefers the newest matching JDK.
 set "JAVA_EXE="
 
@@ -27,9 +27,14 @@ if not defined JAVA_EXE (
 
 if not defined JAVA_EXE (
   echo [ERROR] Java 25 or newer was not found.
-  echo Paper 26.x requires Java 25+. Please install Eclipse Adoptium Temurin 25.
-  echo See: https://docs.papermc.io/misc/java-install
+  echo Minecraft 26.x requires Java 25+. Please install Eclipse Adoptium Temurin 25.
   echo.
+  pause
+  exit /b 1
+)
+
+if not exist "fabric-server-launch.jar" (
+  echo [ERROR] fabric-server-launch.jar was not found. Run build.bat first.
   pause
   exit /b 1
 )
@@ -47,6 +52,9 @@ if exist "next-world.requested" (
     pause
     exit /b 1
   )
+  REM Recordings of the ended world (death replays in recordings\deaths are kept)
+  if exist "recordings\players\" rmdir /s /q "recordings\players"
+  if exist "recordings\chunks\" rmdir /s /q "recordings\chunks"
   del "next-world.requested"
 )
 
@@ -64,7 +72,7 @@ if errorlevel 8 (
   -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M ^
   -XX:G1ReservePercent=20 -XX:G1MixedGCCountTarget=4 ^
   -Dusing.aikars.flags=https://mcflags.emc.gs -Daikars.new.flags=true ^
-  -jar paper.jar --nogui
+  -jar fabric-server-launch.jar --nogui
 
 if exist "next-world.requested" goto run
 

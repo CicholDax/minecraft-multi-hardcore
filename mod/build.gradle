@@ -1,0 +1,120 @@
+// マルチハードコアのサーバー MOD（Fabric）。Minecraft 26.x は難読化されていないので remap は不要
+plugins {
+	// Fabric の MOD をビルドするプラグイン
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+	// 依存ライブラリを MOD の jar に埋め込むプラグイン
+	id 'com.gradleup.shadow' version '9.6.1'
+}
+
+// 埋め込むライブラリだけを集める設定
+configurations {
+	// shade に入れたものは jar の中にパッケージ名を変えて入る
+	shade
+	// shade に入れたものはコンパイルにも使う
+	implementation.extendsFrom shade
+}
+
+// ライブラリの取得元
+repositories {
+	// JDA と SnakeYAML の取得先
+	mavenCentral()
+}
+
+// 依存関係
+dependencies {
+	// Minecraft 本体
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	// Fabric Loader
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	// Fabric API（イベントとコマンド登録）
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+	// Discord の Bot ライブラリ。音声は使わないので音声用の依存は外す
+	shade("net.dv8tion:JDA:${project.jda_version}") {
+		// 音声のエンコーダー（音声機能専用）
+		exclude group: 'club.minnced', module: 'opus-java'
+		// 音声の暗号化（音声機能専用）
+		exclude group: 'com.google.crypto.tink', module: 'tink'
+		// ログの API は Minecraft が持っている
+		exclude group: 'org.slf4j'
+		// Kotlin の標準ライブラリは Fabric Language Kotlin が持っている
+		exclude group: 'org.jetbrains.kotlin'
+		// Kotlin のアノテーション（実行時には不要）
+		exclude group: 'org.jetbrains', module: 'annotations'
+	}
+	// 既存の yml ファイル（Bukkit 形式）を読み書きする
+	shade "org.yaml:snakeyaml:${project.snakeyaml_version}"
+}
+
+// fabric.mod.json にバージョンを書き込む
+processResources {
+	// プロジェクトのバージョン
+	def version = project.version
+	// バージョンが変わったら作り直す
+	inputs.property "version", version
+	// fabric.mod.json の ${version} を置き換える
+	filesMatching("fabric.mod.json") {
+		// 置き換える値
+		expand "version": version
+	}
+}
+
+// Java 25 向けにコンパイルする
+tasks.withType(JavaCompile).configureEach {
+	// 出力する class のバージョン
+	it.options.release = 25
+	// ソースの文字コード（日本語コメントがある）
+	it.options.encoding = 'UTF-8'
+}
+
+// Java のバージョン
+java {
+	// ソースのバージョン
+	sourceCompatibility = JavaVersion.VERSION_25
+	// 出力のバージョン
+	targetCompatibility = JavaVersion.VERSION_25
+}
+
+// 依存ライブラリ込みの MOD の jar を作る
+shadowJar {
+	// 埋め込むのは shade の分だけ（Minecraft や Fabric は入れない）
+	configurations = [project.configurations.shade]
+	// 出力ファイル名に -all を付けない
+	archiveClassifier = ''
+	// 他の MOD と衝突しないよう、埋め込んだライブラリのパッケージ名を変える
+	def prefix = 'multihardcore.shadow'
+	// JDA 本体
+	relocate 'net.dv8tion', "${prefix}.net.dv8tion"
+	// HTTP クライアント
+	relocate 'okhttp3', "${prefix}.okhttp3"
+	// HTTP クライアントの入出力
+	relocate 'okio', "${prefix}.okio"
+	// WebSocket クライアント
+	relocate 'com.neovisionaries', "${prefix}.com.neovisionaries"
+	// JSON
+	relocate 'com.fasterxml', "${prefix}.com.fasterxml"
+	// コレクション
+	relocate 'org.apache.commons.collections4', "${prefix}.org.apache.commons.collections4"
+	// プリミティブ型のコレクション
+	relocate 'gnu.trove', "${prefix}.gnu.trove"
+	// YAML
+	relocate 'org.yaml.snakeyaml', "${prefix}.org.yaml.snakeyaml"
+	// 埋め込んだライブラリの module-info とモジュール用の重複ファイルは要らない
+	exclude 'module-info.class', 'META-INF/versions/*/module-info.class', 'META-INF/maven/**'
+	// ServiceLoader の設定もパッケージ名の変更に合わせる
+	mergeServiceFiles()
+}
+
+// 普通の jar の代わりに依存込みの jar を成果物にする
+jar {
+	// 依存なしの jar は build/libs に置かない（build/libs には配る jar だけを置く）
+	destinationDirectory = layout.buildDirectory.dir("slim")
+	// 依存なしの jar はファイル名を変えて残す
+	archiveClassifier = 'slim'
+}
+
+// build で依存込みの jar も作る
+tasks.named('build') {
+	// shadowJar を build に含める
+	dependsOn shadowJar
+}

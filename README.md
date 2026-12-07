@@ -1,6 +1,6 @@
 # マルチハードコアサーバー
 
-誰か1人でも死んだらワールドが終了するマルチ用ハードコアサーバーです。Paper 26.3 で動作確認しています。
+誰か1人でも死んだらワールドが終了するマルチ用ハードコアサーバーです。Fabric（Minecraft 26.3）と自作の MOD で動きます。死んだ瞬間のリプレイを [ServerReplay](https://modrinth.com/mod/server-replay) で残します。
 
 ## 動作
 
@@ -14,66 +14,76 @@
 - F3 画面の座標と、他のプレイヤーの方向を示すロケーターバーは使えます（起動時に `reduced_debug_info` を false、`locator_bar` を true に設定）。
 - ランキング用に、プレイ時間・ダイヤ採掘数（深層岩を含む）・死亡回数をプレイヤーごとに `plugins/MultiHardcoreDeathInfo/stats.yml` へ写しておき（退出時、1分ごと、切り替え直前、停止時）、違うワールドで起動したら前のワールドの分を累計に足します。
 
+データの置き場所（`plugins/MultiHardcoreDeathInfo/`）とファイルの形式は Paper 版と同じです。Paper 版から切り替えても、記録・統計・エンダーチェスト・Discord のチャンネルはそのまま引き継がれます。
+
+## 死亡リプレイ
+
+- ServerReplay が、ログインしている全員の視点を Flashback 形式で自動的に記録しています（設定は `config/server-replay.json`）。
+- 誰かが死ぬと、5秒待ってから、死んだ人と 64 ブロック以内にいた人の記録を保存し、`recordings/deaths/<ワールドID>/` に移します。
+- 一覧は `recordings/deaths/death-clips.json` に追記します（プレイヤー、死因、死亡時刻、ファイル、記録の開始から死亡までの秒数）。`#お知らせ` に「〇〇が死亡、リプレイあり」と流します。
+- 容量が増え続けないよう、死亡リプレイは7日で消し、合計が約5GBを超えたら古い順に消します。死亡以外の記録は7日で消え（ServerReplay の設定）、`/nextworld` でワールドを作り直すときにも消します。
+- 見るときは、`recordings/deaths/` の zip をクライアントの Flashback の replay フォルダ（`.minecraft/flashback/replays`）にコピーして開きます（`poc/fabric-replay/README.md` のクライアントの準備を参照）。
+
 ## Discord 連携
 
-[DiscordSRV](https://modrinth.com/plugin/discordsrv) と自作プラグインで、Discord サーバーとつなぎます。DiscordSRV が無ければ自作プラグインは Discord 連携なしで動きます。
+自作の MOD が Bot として直接 Discord につなぎます（[JDA](https://github.com/discord-jda/JDA) を MOD の中に入れています）。トークンが無ければ Discord 連携なしで動きます。
 
-- Bot が入っている Discord サーバーに、初回起動時に「EXHC」カテゴリと次のチャンネルを作ります（同じ名前があればそれを使います）。
-  - `#お知らせ`: ワールドの開始と終了（死因、生存日数、プレイ時間）。書き込みは Bot のみ
-  - `#マイクラチャット`: ゲーム内チャットとの双方向同期、参加・退出・死亡・進捗（DiscordSRV）
+- Bot が入っている Discord サーバーに、初回起動時に「EXHC」カテゴリと次のチャンネルを作ります（保存済みの ID か、同じ名前があればそれを使います）。
+  - `#お知らせ`: ワールドの開始と終了（死因、生存日数、プレイ時間）、死亡リプレイ。書き込みは Bot のみ
+  - `#マイクラチャット`: ゲーム内チャットとの双方向同期、参加・退出・死亡・進捗
   - `#ランキング`: 今のワールドと累計のランキング。1つのメッセージを5分ごとに書き換えます。書き込みは Bot のみ
-  - `#コンソール`: サーバーのログとコマンド（DiscordSRV）。管理者だけが見られます。初回は作成後の再起動から有効になります
+  - `#コンソール`: サーバーのログ。管理者（Discord の「管理者」権限を持つ人）が書いた文はコマンドとして実行します。管理者だけが見られます
 - Discord で `/ranking` を実行すると、本人にだけランキングを表示します。
-- チャンネル ID は `plugins/MultiHardcoreDeathInfo/discord.yml` に保存し、チャット同期とコンソールの ID を DiscordSRV の `config.yml` に書き込みます。
+- チャンネル ID は `plugins/MultiHardcoreDeathInfo/discord.yml` に保存します。
 
 ### 準備
 
-1. [Discord Developer Portal](https://discord.com/developers/applications) で Bot を作り、「Message Content Intent」と「Server Members Intent」を ON にします。
-2. 「OAuth2 → URL Generator」で `bot` と `applications.commands`、権限は「チャンネルの管理」「メッセージを送信」「メッセージ履歴を読む」「埋め込みリンク」「Webhookの管理」を選び、Discord サーバーに招待します。Bot は1つの Discord サーバーにだけ入れてください。
-3. トークンを `plugins/DiscordSRV/.token` に保存します。リポジトリには入りません。Docker などでは環境変数 `DISCORDSRV_TOKEN` でも渡せます。
+1. [Discord Developer Portal](https://discord.com/developers/applications) で Bot を作り、「Message Content Intent」を ON にします。
+2. 「OAuth2 → URL Generator」で `bot` と `applications.commands`、権限は「チャンネルの管理」「メッセージを送信」「メッセージ履歴を読む」「埋め込みリンク」を選び、Discord サーバーに招待します。Bot は1つの Discord サーバーにだけ入れてください。
+3. トークンを環境変数 `DISCORDSRV_TOKEN`（Docker では `.env`）で渡すか、`plugins/DiscordSRV/.token` に保存します（名前は Paper 版の DiscordSRV のときのままです）。リポジトリには入りません。
 
 ```powershell
 New-Item -ItemType Directory -Force plugins\DiscordSRV | Out-Null; Read-Host "トークン" | Set-Content -NoNewline -Encoding ascii plugins\DiscordSRV\.token
 ```
 
-`build.bat` が DiscordSRV を `plugins` にダウンロードします（コンパイルにも使います）。
-
 ## 構成
 
 | パス | 役割 |
 |---|---|
-| `datapack/multi_hardcore` | 死亡の検知と全員のスペクテイター化。`start.bat` が起動のたびに `world/datapacks` へコピーする |
-| `plugin/src` | 死因の表示、ボタン、前のワールドの通知（`plugins/MultiHardcoreDeathInfo/state.yml` に状態を保存）、エンダーチェストの引き継ぎ（`EnderChestCarryOver.java`） |
-| `start.bat` | 起動。`next-world.requested` があればワールドを消して再起動する |
+| `datapack/multi_hardcore` | 死亡の検知と全員のスペクテイター化、ゲームルール。`start.bat` が起動のたびに `world/datapacks` へコピーする |
+| `mod/` | 自作の Fabric MOD（Gradle）。死因の表示、ボタン、前のワールドの通知（`plugins/MultiHardcoreDeathInfo/state.yml` に状態を保存）、エンダーチェストの引き継ぎ、統計、Discord、死亡リプレイ |
+| `mods.lock` | サーバーに入れる Fabric のファイル（Fabric サーバー、Fabric API、Fabric Language Kotlin、ServerReplay、Lithium、FerriteCore）のバージョンと SHA-512 |
+| `config/server-replay.json` | ServerReplay の設定（全員を自動で記録、`recordings/` に保存、7日で削除） |
+| `build.bat` | `mods.lock` のファイルをダウンロードし、MOD をビルドして `mods` に入れる |
+| `start.bat` | 起動。`next-world.requested` があればワールドと死亡以外の記録を消して再起動する |
 | `reset-world.bat` | サーバーを止めた状態で手動リセット |
-| `plugin/src/multihardcore/PlayerStats.java`, `DiscordBridge.java` | ランキング用の統計の保存と、Discord への通知・ランキング |
-| `build.bat` | プラグインをビルドして `plugins` に入れる（DiscordSRV が無ければダウンロードする） |
 | `server.properties.example` | サーバー設定（`hardcore=true`, `difficulty=hard`, ポート 25566） |
 | `tests` | ボットによる動作テスト |
 
 ## 復元手順
 
-Java 25 以降（JDK）が必要です。
+Java 25 以降（JDK）が必要です。Gradle は初回に自動でダウンロードされます。
 
 1. このリポジトリをクローンします。
-2. [Paper](https://papermc.io/downloads/paper) の 26.3 を `paper.jar` という名前で置きます。
-3. `server.properties.example` を `server.properties` にコピーします。**これを忘れると、ハードコアが無効の既定設定で起動します。**
-4. `eula.txt` に `eula=true` と書きます（[Minecraft EULA](https://aka.ms/MinecraftEULA) への同意）。
-5. `start.bat` を1回起動して、起動したらコンソールで `stop` を実行します（`libraries` が展開されます）。
-6. `build.bat` を実行します。
-7. `start.bat` で起動します。接続先は `localhost:25566` です。
+2. `server.properties.example` を `server.properties` にコピーします。**これを忘れると、ハードコアが無効の既定設定で起動します。**
+3. `eula.txt` に `eula=true` と書きます（[Minecraft EULA](https://aka.ms/MinecraftEULA) への同意）。
+4. `build.bat` を実行します（Fabric サーバーと MOD をダウンロードし、自作の MOD をビルドします）。
+5. `start.bat` で起動します。接続先は `localhost:25566` です。
 
-Paper を更新したときは、`build.bat` 冒頭のバージョン（Paper API、Adventure、Guava）、`plugin/src/plugin.yml` の `api-version`、`datapack/multi_hardcore/pack.mcmeta` の `min_format` と `max_format` も合わせて更新してください。Docker 版は `docker/Dockerfile` の `PAPER_BUILD` と `PAPER_SHA256`（DiscordSRV を更新したときは `DISCORDSRV_*`）を更新します。
+Minecraft を更新したときは、`mod/gradle.properties`（Minecraft、Fabric Loader、Fabric API のバージョン）、`mod/src/main/resources/fabric.mod.json` の `minecraft`、`mods.lock`（URL と SHA-512）、`datapack/multi_hardcore/pack.mcmeta` の `min_format` と `max_format` を合わせて更新してください。
 
 ## Docker でのサーバー運用（Linux）
 
-`compose.yaml` と `docker/` で、Paper、自作プラグイン、DiscordSRV、データパックを1つのイメージにまとめます。x86_64 と arm64（Oracle Cloud の A1 など）の両方で動きます。
+`compose.yaml` と `docker/` で、Fabric、自作の MOD、ServerReplay、Lithium、データパックを1つのイメージにまとめます。x86_64 と arm64（Oracle Cloud の A1 など）の両方で動きます。MOD はイメージを作るときに Gradle でビルドし、ほかのファイルは `mods.lock` の SHA-512 を確かめてから入れます。
 
-- ワールドやプレイヤー一覧、プラグインのデータは `compose.yaml` の隣の `data/` に置きます。移行は `data/` と `.env` を運ぶだけです。
+- ワールドやプレイヤー一覧、MOD のデータ、リプレイは `compose.yaml` の隣の `data/` に置きます。移行は `data/` と `.env` を運ぶだけです。
 - ポートは 25565 で、公開するのはゲームのポートだけです。RCON はコンテナの中だけで使います（バックアップとヘルスチェック用）。
 - `/nextworld` のワールド削除と再起動はコンテナの中で行います。クラッシュやホストの再起動の後も自動で起動します。
 - 初回起動時に `docker/server.properties`（ハードコア、最大5人、ホワイトリストなし）を `data/server.properties` にコピーします。以降は `data/server.properties` を編集します。
+- `data/mods` と `data/config/server-replay/config.json` は起動のたびにイメージの内容で置き換えます。
+- 初回起動時に Fabric が Minecraft 本体とライブラリを `data/` にダウンロードします（`libraries/`, `versions/`, `server.jar`。バックアップには含めません）。
 - メモリは `.env` の `MEMORY`（既定 4G）、Discord の Bot トークンは `.env` の `DISCORDSRV_TOKEN` で渡します。`.env` はリポジトリに入れません。
+- バックアップ（6時間ごと）にはリプレイ（`data/recordings`）を含めません。
 
 サーバーの `/opt/multi-hardcore` はこのリポジトリの main のクローンです。`data/` と `.env` は Git の管理外なので、pull しても消えません。サーバーにはこのリポジトリを読むだけの Deploy key（`~/.ssh/github-deploy`）を置いています。
 
@@ -86,6 +96,25 @@ sh /opt/multi-hardcore/deploy/deploy.sh
 ```
 
 PC からなら `ssh -i <秘密鍵> ubuntu@<サーバー> sh /opt/multi-hardcore/deploy/deploy.sh` です。サーバー上でファイルを直接編集すると、デプロイは止まります（リポジトリ側で直してください）。
+
+### Paper 版からの切り替え
+
+`data/` の中身（ワールド、`plugins/MultiHardcoreDeathInfo/` の記録・統計・エンダーチェスト・Discord のチャンネル ID）はそのまま使えます。ワールドの ID は Paper が残した UID を引き継ぐので、切り替えただけでは「新しいワールド」扱いになりません。
+
+Paper はワールド全体の設定（シード・ゲームルール・天気・予定）を `world/dimensions/minecraft/overworld/data/minecraft/` に置きますが、Fabric（バニラ）は `world/data/minecraft/` から読みます。MOD は起動時、ワールドを読む前に、`world_gen_settings.dat`・`game_rules.dat`・`weather.dat`・`scheduled_events.dat` が `world/data/minecraft/` に無ければ Paper の場所から写します（ログに `Copied Paper's ...` と出ます）。元のファイルは消さないので、シードはそのまま引き継がれ、Paper に戻すこともできます。
+
+1. 切り替え前にバックアップを取ります: `sudo systemctl start mc-backup.service`
+2. いまのイメージに印を付けておきます（戻すとき用）: `sudo docker tag multi-hardcore:latest multi-hardcore:paper`
+3. Fabric 版を main にマージしてから、いつも通り `deploy.sh` を実行します。初回は Minecraft 本体のダウンロードと MOD の読み込みで、起動に数分かかります。
+4. `sudo docker compose logs mc | grep "Multi Hardcore: world"` で、ワールドの ID が Paper 版の `plugins/MultiHardcoreDeathInfo/state.yml` の `world` と同じことを確かめます。
+5. `sudo docker compose logs mc | grep "Copied Paper"` で 4 つのファイルが写されたこと、`/seed` が切り替え前と同じことを確かめます。
+
+Paper 版に戻すとき:
+
+1. main を Paper 版のコミットに戻します（`git revert` で Fabric 版のマージを取り消して main にプッシュ）。
+2. `sudo docker compose down && sudo docker tag multi-hardcore:paper multi-hardcore:latest && sudo docker compose up -d --no-build`（すぐ戻すとき）、または `deploy.sh`（Paper 版をビルドし直す）。
+3. Fabric 版で書いた `plugins/MultiHardcoreDeathInfo/*.yml` は Paper 版でもそのまま読めます。Fabric 版が作った `data/mods`, `data/recordings`, `data/.fabric` は Paper 版では使われません（消してもかまいません）。
+4. Paper 版はワールド全体の設定を切り替え前に残したファイル（`world/dimensions/minecraft/overworld/data/minecraft/`）から読むので、Fabric 版の間に変わった天気・予定・ゲームルールは切り替え前の状態に戻ります（シード、ブロックとプレイヤーのデータはそのままです。ゲームルールはデータパックが起動時にかけ直します）。
 
 ### 新しいサーバーの準備（Ubuntu 24.04）
 
@@ -111,7 +140,7 @@ sudo systemctl start mc-backup.service                           # 今すぐバ�
 
 ## テスト
 
-実際のサーバーをボットで動かして確かめます。本番とは別のフォルダを作り、ポート 25567 で動かすので、本番には影響しません。ViaVersion と ViaBackwards をテスト用サーバーにだけ入れて、ボットを接続できるようにしています。
+実際のサーバーをボットで動かして確かめます。本番とは別のフォルダを作り、ポート 25567 で動かすので、本番には影響しません（25567 が使用中なら、`setup.js` の前に `$env:MC_TEST_PORT = "25568"` とします）。ボットを接続できるよう、ViaFabric・ViaVersion・ViaBackwards をテスト用サーバーにだけ入れます（`tests/test-mods.lock`）。
 
 ```
 cd tests
@@ -123,4 +152,4 @@ node enderchest-test.js <そのフォルダ>
 node reset-world-test.js <空の一時フォルダ>
 ```
 
-先に復元手順の 5 と 6 を済ませておいてください。実際のゲーム画面でのボタン操作は、ボットでは確認できません。
+先に復元手順の 3 と 4 を済ませておいてください。実際のゲーム画面でのボタン操作と、リプレイの見た目は、ボットでは確認できません。

@@ -6,6 +6,8 @@
 !start.bat
 !reset-world.bat
 !build.bat
+!fetch-mods.ps1
+!mods.lock
 !server.properties.example
 !compose.yaml
 !.env.example
@@ -16,9 +18,18 @@
 !deploy/**
 !datapack/
 !datapack/**
-!plugin/
-!plugin/**
+!mod/
+!mod/**
+# config/ にはサーバーや MOD が作る設定も入るので、自分で用意したものだけを管理する
+!config/
+config/*
+!config/server-replay.json
 !tests/
 !tests/**
-plugin/build/
+!poc/
+!poc/**
+mod/build/
+mod/.gradle/
+mod/run/
 tests/node_modules/
+tests/.cache/
