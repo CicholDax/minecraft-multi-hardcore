@@ -5,7 +5,11 @@
 ## 準備
 
 - Java 25 以降（本番と同じ Temurin 25 で可）
-- クライアント: Fabric Loader（26.3）＋ [Flashback](https://modrinth.com/mod/flashback) ＋ Fabric API を入れたプロファイル
+- クライアント: 公式ランチャーでバニラ 26.3 を一度起動してから、次を実行する（Fabric Loader 26.3 のプロファイルを作り、Fabric API と [Flashback](https://modrinth.com/mod/flashback) を `mods` に入れる）
+
+```powershell
+powershell -ExecutionPolicy Bypass -File poc\fabric-replay\client-setup.ps1
+```
 
 ## テスト鯖を作る
 
