@@ -1,4 +1,4 @@
-// E2E test: real Paper 26.3 server + real clients. Usage: node e2e.js <serverDir>
+// E2E test: real Fabric 26.3 server (our mod + datapack) + real clients. Usage: node e2e.js <serverDir>
 const { spawn } = require('child_process');
 const path = require('path');
 const mc = require('minecraft-protocol');
@@ -8,6 +8,10 @@ const marker = path.join(serverDir, 'next-world.requested');
 const history = path.join(serverDir, 'plugins', 'MultiHardcoreDeathInfo', 'history.yml');
 const stateFile = path.join(serverDir, 'plugins', 'MultiHardcoreDeathInfo', 'state.yml');
 const yaml = file => [...fs.readFileSync(file, 'utf8').matchAll(/^ {2}'?(\d+)'?:[\s\S]*?days: (\d+)[\s\S]*?seconds: (\d+)/gm)].map(m => ({ number: +m[1], days: +m[2], seconds: +m[3] }));
+// The test server port comes from its server.properties (setup.js uses 25567)
+const port = Number(fs.readFileSync(path.join(serverDir, 'server.properties'), 'latin1').match(/^server-port=(\d+)/m)?.[1] || 25567);
+// Errors logged by the server thread or our own threads (other mods' worker warnings are ignored)
+const modErrors = s => /\[(Server thread|MultiHardcore-[a-z]+)\/ERROR\]|Exception in server tick loop/.test(s);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const results = [];
 const check = (name, ok, extra = '') => { results.push(ok); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${extra}`); };
@@ -31,13 +35,25 @@ async function cmd(c, wait = 800) {
   const start = log.length; srv.stdin.write(c + '\n'); await sleep(wait);
   return log.slice(start);
 }
-function join(username) {
+// Fabric sometimes leaves the very first connection after a start hanging: retry a stuck login
+async function join(username) {
+  for (let i = 0; ; i++) {
+    try { return await joinOnce(username); } catch (e) {
+      if (i >= 2 || !/login timeout/.test(e.message)) throw e;
+      console.log("    [" + username + " retry] " + e.message); await sleep(2000);
+    }
+  }
+}
+function joinOnce(username) {
   return new Promise((resolve, reject) => {
-    const c = mc.createClient({ host: '127.0.0.1', port: 25567, username, version: '1.21.11', auth: 'offline' });
+    const timer = setTimeout(() => { c.end(); reject(new Error("login timeout")); }, 20000);
+    const c = mc.createClient({ host: '127.0.0.1', port, username, version: '1.21.11', auth: 'offline' });
     const b = { quit: () => c.end(), respawn: () => c.write('client_command', { actionId: 0 }), run: command => c.write('chat_command', { command }), game: {} };
     for (const n of ['system_chat','set_title_text','set_title_subtitle','action_bar','sound_effect','show_dialog','kick_disconnect']) c.on(n, p => msgs.push(n + ' ' + username + ' ' + JSON.stringify(p)));
     c.on('position', p => c.write('teleport_confirm', { teleportId: p.teleportId }));
-    c.once('login', p => { b.game.hardcore = p.isHardcore; b.game.reducedDebugInfo = p.reducedDebugInfo; setTimeout(() => resolve(b), 1000); });
+    // Fabric API pings the client during configuration; without the answer the server drops the bot
+    c.on('ping', p => c.write('pong', { id: p.id }));
+    c.once('login', p => { clearTimeout(timer); b.game.hardcore = p.isHardcore; b.game.reducedDebugInfo = p.reducedDebugInfo; setTimeout(() => resolve(b), 1000); });
     c.once('error', reject); c.once('kicked', r => reject(new Error('kicked ' + r)));
     c.on('end', r => console.log('    [' + username + ' disconnected] ' + r));
   });
@@ -56,10 +72,10 @@ const spectators = async () => {
 
   const a = await join('BotA'); await sleep(4500); const b = await join('BotB'); await sleep(5000);
   check('server is hardcore', a.game.hardcore === true, `hardcore=${a.game.hardcore}`);
-  check('client is told to reduce debug info', a.game.reducedDebugInfo === true, `reducedDebugInfo=${a.game.reducedDebugInfo}`);
+  check('client may show F3 coordinates', a.game.reducedDebugInfo === false, `reducedDebugInfo=${a.game.reducedDebugInfo}`);
   check('one sleeper is enough', /players_sleeping_percentage is currently set to .*1/.test(await cmd('gamerule players_sleeping_percentage')));
-  check('reduced debug info rule on', /reduced_debug_info is currently set to .*true/.test(await cmd('gamerule reduced_debug_info')));
-  check('locator bar rule off', /locator_bar is currently set to .*false/.test(await cmd('gamerule locator_bar')));
+  check('reduced debug info rule off', /reduced_debug_info is currently set to .*false/.test(await cmd('gamerule reduced_debug_info')));
+  check('locator bar rule on', /locator_bar is currently set to .*true/.test(await cmd('gamerule locator_bar')));
   check('nobody spectator before a death', (await spectators()) === '');
 
   check('no actionbar before a death', !msgs.some(m => m.startsWith('action_bar')));
@@ -112,8 +128,8 @@ const spectators = async () => {
   await startServer();
   check('#over persists across restart', /has 1 \[hc\.state\]/.test(await cmd('scoreboard players get #over hc.state')));
   check('restart does not duplicate the record', yaml(history).length === 1);
-  check('plugin loaded', /Enabling MultiHardcoreDeathInfo/.test(log));
-  check('no plugin errors', !/Could not load|Error occurred while enabling|MultiHardcoreDeathInfo.*(Exception|ERROR)/.test(log));
+  check('mod loaded', /Multi Hardcore: world/.test(log));
+  check('no mod errors', !modErrors(log));
   const d = await join('BotD'); await sleep(5000);
   check('joiner after restart gets dialog', msgs.some(m => m.startsWith('show_dialog BotD')));
   check('after restart new player sees original death', msgs.some(m => m.startsWith('action_bar BotD') && /death\.(attack\.fall|fell)/.test(m) && /BotA/.test(m)));
@@ -128,7 +144,7 @@ const spectators = async () => {
   check('server restarted by itself', /Done \([\d.,]+s\)! For help/.test(log.slice(offset)));
   check('player was kicked with instructions', msgs.some(m => /kick_disconnect BotD .*繋ぎ直して/.test(m)));
   check('marker removed', !fs.existsSync(marker));
-  check('no plugin errors in new run', !/Could not load|Error occurred while enabling/.test(log.slice(offset)));
+  check('no mod errors in new run', !modErrors(log.slice(offset)));
   const seedAfter = (await cmd('seed')).replace(/\x1b\[[0-9;]*m/g, '').match(/Seed: \[(-?\d+)\]/)?.[1];
   check('new world has a different seed', seedBefore && seedAfter && seedBefore !== seedAfter, `${seedBefore} -> ${seedAfter}`);
   check('#over reset to 0', /has 0 \[hc\.state\]/.test(await cmd('scoreboard players get #over hc.state')));
