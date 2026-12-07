@@ -2,6 +2,8 @@
 # Run once after the official launcher has started vanilla 26.3 at least once.
 #   powershell -ExecutionPolicy Bypass -File client-setup.ps1
 $ErrorActionPreference = "Stop"
+# Windows PowerShell 5.1 downloads very slowly while drawing its progress bar
+$ProgressPreference = "SilentlyContinue"
 $mc = "26.3"
 $ua = @{ "User-Agent" = "multi-hardcore-poc" }
 $game = Join-Path $env:APPDATA ".minecraft"

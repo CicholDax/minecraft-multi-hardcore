@@ -3,6 +3,8 @@
 #   powershell -ExecutionPolicy Bypass -File setup.ps1 [-Dir <folder>]
 param([string]$Dir = (Join-Path $PSScriptRoot "server"))
 $ErrorActionPreference = "Stop"
+# Windows PowerShell 5.1 downloads very slowly while drawing its progress bar
+$ProgressPreference = "SilentlyContinue"
 $mc = "26.3"
 $ua = @{ "User-Agent" = "multi-hardcore-poc" }
 
