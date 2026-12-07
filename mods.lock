@@ -1,0 +1,9 @@
+# サーバーに入れる Fabric のファイル（Docker・build.bat・テストで共通）。
+# 書式: <保存するファイル名> <SHA-512> <URL>
+# 更新したら SHA-512 も必ず書き換える（Modrinth の API の files[].hashes.sha512）。
+fabric-server-launch.jar 60ac0afaed8070d923dcef0547c820e19f4c25ba3512c33b29757efeef923a2a64b96e627a2c817773bd9136996647f788924bc2658e31075670bd05a43636f8 https://meta.fabricmc.net/v2/versions/loader/26.3/0.20.1/1.1.2/server/jar
+mods/fabric-api-0.169.0+26.3.jar de3cf06d71059aeaf57f8e24ef32ca32316ef0d97b499998797807c30d87509868dad221d752658d50f0a4940342cd4dbe11ded3aa7a04b8c9c3c2c2c86b6772 https://cdn.modrinth.com/data/P7dR8mSH/versions/nhe4QKNC/fabric-api-0.169.0%2B26.3.jar
+mods/fabric-language-kotlin-1.14.4+kotlin.2.5.0.jar abba59557a24f1a8d01d5d34106bea4ab3af5e20a3329ca09ec838247105eacdcadf8c6bbf8c94a7849623df6b28efab17dd6fbe3729a57c83af982db6e9aac7 https://cdn.modrinth.com/data/Ha28R6CL/versions/5gm6MHc3/fabric-language-kotlin-1.14.4%2Bkotlin.2.5.0.jar
+mods/ServerReplay-3.6.0+26.3.jar 17e2e88d1277d41fe6b447c23063eee73d939b14879c38a12a444fbce6c4180405660ab18b25d1558c0490cda03de9fdd5a141d459b7df851ffde0f228f113bb https://cdn.modrinth.com/data/qCvSZ8ra/versions/ly1yAeRN/ServerReplay-3.6.0%2B26.3.jar
+mods/lithium-fabric-0.26.5+mc26.3.jar 291b058673d634dca6cc64c1342923e75dfe9764e51ce82b778563f80627cf750510c2834cfa0480cfbb7d5b5b409627c27cc3113963955138caedb2e305d80f https://cdn.modrinth.com/data/gvQqBUqZ/versions/rdd6X1L9/lithium-fabric-0.26.5%2Bmc26.3.jar
+mods/ferritecore-9.0.0-fabric.jar d81fa97e11784c19d42f89c2f433831d007603dd7193cee45fa177e4a6a9c52b384b198586e04a0f7f63cd996fed713322578bde9a8db57e1188854ae5cbe584 https://cdn.modrinth.com/data/uXXizFIs/versions/d5ddUdiB/ferritecore-9.0.0-fabric.jar
