@@ -28,8 +28,13 @@ config/*
 !tests/**
 !poc/
 !poc/**
+!renderer/
+!renderer/**
 mod/build/
 mod/.gradle/
 mod/run/
 tests/node_modules/
 tests/.cache/
+renderer/mod/build/
+renderer/mod/.gradle/
+renderer/mod/run/

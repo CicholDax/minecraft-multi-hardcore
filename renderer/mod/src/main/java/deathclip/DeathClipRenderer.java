@@ -1,0 +1,235 @@
+package deathclip;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.moulberry.flashback.Flashback;
+import com.moulberry.flashback.combo_options.AudioCodec;
+import com.moulberry.flashback.combo_options.ExportProjection;
+import com.moulberry.flashback.combo_options.VideoCodec;
+import com.moulberry.flashback.combo_options.VideoContainer;
+import com.moulberry.flashback.exporting.ExportJob;
+import com.moulberry.flashback.exporting.ExportSettings;
+import com.moulberry.flashback.playback.ReplayServer;
+import com.moulberry.flashback.state.EditorScene;
+import com.moulberry.flashback.state.EditorState;
+import com.moulberry.flashback.state.EditorStateManager;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.UUID;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.phys.Vec3;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+// 常駐プログラム（watcher）が -Ddeathclip.job=<ジョブの JSON> を付けて起動したときだけ動く。
+// リプレイを開き、死んだプレイヤーの視点（1 人称、ホットバー付き）で動画に書き出し、結果を書いてゲームを終了する。
+// 付けずに起動したときは何もしない。
+public final class DeathClipRenderer implements ClientModInitializer {
+    private static final Logger LOGGER = LoggerFactory.getLogger("DeathClipRenderer");
+    // この時間を過ぎたら諦めて終了する（ゲームが固まって残り続けないように）
+    private static final long TIMEOUT_MILLIS = 20 * 60 * 1000L;
+
+    private enum Stage { WAIT_TITLE, WAIT_REPLAY, WAIT_WORLD, EXPORTING, DONE }
+
+    private Job job;
+    private Path jobFile;
+    private Stage stage = Stage.WAIT_TITLE;
+    private int stageTicks;
+    private long startedAt;
+    // 視点を付ける相手（ジョブなしで起動したときは null。ReplayServerSpectateMixin が使う）
+    private static volatile UUID target;
+
+    public static UUID target() {
+        return target;
+    }
+
+    @Override
+    public void onInitializeClient() {
+        String jobPath = System.getProperty("deathclip.job");
+        if (jobPath == null || jobPath.isBlank()) {
+            return;
+        }
+        jobFile = Path.of(jobPath);
+        try {
+            job = Job.read(jobFile);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.error("Could not read the job {}", jobFile, e);
+            return;
+        }
+        startedAt = System.currentTimeMillis();
+        target = job.target;
+        LOGGER.info("Rendering {} ticks {}-{} of {} to {}", job.target, job.startTick, job.endTick, job.replay, job.output);
+        ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+    }
+
+    private void tick(Minecraft minecraft) {
+        if (stage == Stage.DONE) {
+            return;
+        }
+        stageTicks++;
+        try {
+            if (System.currentTimeMillis() - startedAt > TIMEOUT_MILLIS) {
+                finish(minecraft, false, "timed out at stage " + stage);
+                return;
+            }
+            switch (stage) {
+                case WAIT_TITLE -> waitTitle(minecraft);
+                case WAIT_REPLAY -> waitReplay(minecraft);
+                case WAIT_WORLD -> waitWorld(minecraft);
+                case EXPORTING -> waitExport(minecraft);
+                default -> {
+                }
+            }
+        } catch (Throwable t) {
+            LOGGER.error("Rendering failed", t);
+            finish(minecraft, false, t.toString());
+        }
+    }
+
+    // タイトル画面（または最初の案内画面）が出て、読み込みが終わったらリプレイを開く
+    private void waitTitle(Minecraft minecraft) {
+        if (minecraft.gui.overlay() != null || minecraft.level != null || minecraft.gui.screen() == null || stageTicks < 40) {
+            return;
+        }
+        LOGGER.info("Opening the replay");
+        next(Stage.WAIT_REPLAY);
+        Flashback.openReplayWorld(job.replay);
+    }
+
+    // リプレイのサーバーとプレイヤーができるのを待つ
+    private void waitReplay(Minecraft minecraft) {
+        if (!Flashback.isInReplay() || Flashback.getReplayServer() == null || minecraft.player == null
+                || EditorStateManager.getCurrent() == null) {
+            if (stageTicks > 20 * 120) {
+                throw new IllegalStateException("the replay did not open within 2 minutes");
+            }
+            return;
+        }
+        next(Stage.WAIT_WORLD);
+    }
+
+    // チャンクの読み込みを少し待ってから、カメラを置いて書き出しを始める
+    private void waitWorld(Minecraft minecraft) throws IOException {
+        if (stageTicks < 60) {
+            return;
+        }
+        ReplayServer server = Flashback.getReplayServer();
+        int total = server.getTotalReplayTicks();
+        int start = Math.max(0, Math.min(job.startTick, total));
+        int end = Math.max(start + 1, Math.min(job.endTick, total));
+
+        EditorState editorState = EditorStateManager.getCurrent();
+        long stamp = editorState.acquireWrite();
+        try {
+            EditorScene scene = editorState.getCurrentScene(stamp);
+            // カメラのキーフレームは置かない（視点は死んだプレイヤーに付けたまま）
+            scene.keyframeTracks.clear();
+            // 音は死んだプレイヤーの位置で聞こえるようにする
+            editorState.audioSourceEntity = job.target;
+            // 洞窟や夜でも何が起きたか見えるように暗視にする
+            editorState.replayVisuals.overrideNightVision = true;
+            // 画面の表示：ホットバーとタイトル（GAME OVER）とアクションバーは出し、チャットなどは出さない
+            editorState.replayVisuals.showHotbar = true;
+            editorState.replayVisuals.showTitleText = true;
+            editorState.replayVisuals.showActionBar = true;
+            editorState.replayVisuals.showChat = false;
+            editorState.replayVisuals.showBossBar = false;
+            editorState.replayVisuals.showScoreboard = false;
+        } finally {
+            editorState.release(stamp);
+        }
+        editorState.markDirty();
+
+        Files.createDirectories(job.output.toAbsolutePath().getParent());
+        Files.deleteIfExists(job.output);
+        Vec3 position = minecraft.player.position();
+        ExportSettings settings = new ExportSettings("deathclip", editorState.copy(),
+                position, minecraft.player.getYRot(), minecraft.player.getXRot(),
+                job.width, job.height, start, end,
+                ExportProjection.PERSPECTIVE, 1.0f,
+                job.fps, true, false,
+                VideoContainer.MP4, VideoCodec.H264, pickEncoder(), job.bitrate, false, false, false,
+                true, job.audio ? AudioCodec.AAC : null,
+                job.output, null);
+        LOGGER.info("Starting the export of ticks {}-{} (replay has {})", start, end, total);
+        next(Stage.EXPORTING);
+        Flashback.EXPORT_JOB = new ExportJob(settings);
+    }
+
+    // 書き出しはゲームの1フレームの中で最後まで進むので、終わったら結果を書いて終了する
+    private void waitExport(Minecraft minecraft) {
+        if (Flashback.EXPORT_JOB != null) {
+            return;
+        }
+        if (Files.isRegularFile(job.output) && size(job.output) > 0) {
+            finish(minecraft, true, null);
+        } else {
+            finish(minecraft, false, "the export finished without writing " + job.output);
+        }
+    }
+
+    // H.264 のソフトウェアエンコーダーがあればそれを使う（ビットレートどおりの大きさになりやすい）
+    private static String pickEncoder() {
+        String[] encoders = VideoCodec.H264.getEncoders();
+        if (encoders == null || encoders.length == 0) {
+            return null;
+        }
+        return Arrays.asList(encoders).contains("libx264") ? "libx264" : encoders[0];
+    }
+
+    private void finish(Minecraft minecraft, boolean ok, String error) {
+        stage = Stage.DONE;
+        JsonObject result = new JsonObject();
+        result.addProperty("ok", ok);
+        if (ok) {
+            result.addProperty("output", job.output.toString());
+            result.addProperty("bytes", size(job.output));
+        } else {
+            result.addProperty("error", error);
+        }
+        try {
+            Files.writeString(job.result, new Gson().toJson(result), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            LOGGER.error("Could not write the result {}", job.result, e);
+        }
+        LOGGER.info("Finished: {}", result);
+        minecraft.stop();
+    }
+
+    private void next(Stage stage) {
+        this.stage = stage;
+        this.stageTicks = 0;
+    }
+
+    private static long size(Path file) {
+        try {
+            return Files.size(file);
+        } catch (IOException e) {
+            return 0;
+        }
+    }
+
+    // watcher が書くジョブ
+    private record Job(Path replay, Path output, Path result, UUID target, int startTick, int endTick,
+                       int width, int height, double fps, int bitrate, boolean audio) {
+        static Job read(Path file) throws IOException {
+            JsonObject json = new Gson().fromJson(Files.readString(file, StandardCharsets.UTF_8), JsonObject.class);
+            return new Job(Path.of(json.get("replay").getAsString()),
+                    Path.of(json.get("output").getAsString()),
+                    Path.of(json.get("result").getAsString()),
+                    UUID.fromString(json.get("target").getAsString()),
+                    json.get("startTick").getAsInt(),
+                    json.get("endTick").getAsInt(),
+                    json.has("width") ? json.get("width").getAsInt() : 1280,
+                    json.has("height") ? json.get("height").getAsInt() : 720,
+                    json.has("fps") ? json.get("fps").getAsDouble() : 30.0,
+                    json.has("bitrate") ? json.get("bitrate").getAsInt() : 1_800_000,
+                    !json.has("audio") || json.get("audio").getAsBoolean());
+        }
+    }
+}

@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "deathclip-renderer",
+  "version": "${version}",
+  "name": "Death Clip Renderer",
+  "description": "ジョブファイルを渡して起動されたときだけ、Flashback のリプレイを開いて決まったカメラで動画に書き出し、ゲームを終了する",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "deathclip.DeathClipRenderer"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "26.3",
+    "fabric-api": "*",
+    "flashback": "*"
+  },
+  "mixins": [
+    "deathclip-renderer.mixins.json"
+  ]
+}

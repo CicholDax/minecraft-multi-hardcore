@@ -1,0 +1,15 @@
+// Gradle プラグインの取得先（Fabric Loom は Fabric の Maven にある）
+pluginManagement {
+	// プラグインを探すリポジトリ
+	repositories {
+		// Fabric Loom の取得先
+		maven { name = 'Fabric'; url = 'https://maven.fabricmc.net/' }
+		// その他のライブラリの取得先
+		mavenCentral()
+		// その他のプラグインの取得先
+		gradlePluginPortal()
+	}
+}
+
+// MOD のプロジェクト名（jar のファイル名にもなる）
+rootProject.name = 'deathclip-renderer'
