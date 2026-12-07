@@ -3,7 +3,7 @@
 #   docker compose logs -f mc        follow the server log
 #   docker compose exec mc /opt/mc/rcon.sh "whitelist add Steve"   run a console command
 #   docker attach mc  (leave with Ctrl-P Ctrl-Q)                   interactive console
-# Server data (world, player lists, plugin data) lives in ./data next to this file.
+# Server data (world, player lists, mod data, replays) lives in ./data next to this file.
 name: multi-hardcore
 
 services:

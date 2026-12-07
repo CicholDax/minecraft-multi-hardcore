@@ -1,8 +1,8 @@
 #!/bin/sh
 # Container entrypoint: the Linux counterpart of start.bat.
 # - first start: creates server.properties, eula.txt and an RCON password inside /data
-# - every start: installs our plugin jars and the datapack
-# - when the plugin leaves next-world.requested (/nextworld), deletes the world and starts again
+# - every start: installs the mods (ours, ServerReplay, Lithium...), their settings and the datapack
+# - when the mod leaves next-world.requested (/nextworld), deletes the world and starts again
 set -eu
 cd /data
 
@@ -47,10 +47,12 @@ set_prop enable-query false
 set_prop management-server-enabled false
 chmod 600 "$PROPS"
 
-# Our own plugin jars are part of the image: refresh them on every start
-mkdir -p plugins
-rm -f plugins/DiscordSRV-Build-*.jar   # drop an older version left by a previous image
-cp -f /opt/mc/plugins/*.jar plugins/
+# The mods are part of the image: make data/mods exactly the image's set on every start.
+# (plugins/ from the Paper image is left alone: plugins/MultiHardcoreDeathInfo holds the mod's data)
+mkdir -p mods config/server-replay
+rsync -a --delete /opt/mc/mods/ mods/
+# ServerReplay settings: auto-record everyone into recordings/ (always the image's version)
+cp -f /opt/mc/config/server-replay.json config/server-replay/config.json
 
 LEVEL=$(sed -n 's/^level-name=//p' "$PROPS" | tr -d '\r')
 LEVEL=${LEVEL:-world}
@@ -60,7 +62,7 @@ STOPPING=false
 on_term() {
   STOPPING=true
   if [ -n "$JAVA_PID" ]; then
-    # Paper saves the worlds and the plugins save their data on SIGTERM
+    # The server saves the worlds and the mods save their data on SIGTERM
     kill -TERM "$JAVA_PID" 2>/dev/null || true
   fi
 }
@@ -70,6 +72,8 @@ while :; do
   if [ -e "$MARKER" ]; then
     echo "Deleting the ended world: $LEVEL"
     rm -rf "./$LEVEL" "./${LEVEL}_nether" "./${LEVEL}_the_end"
+    # Recordings of the ended world (death replays in recordings/deaths are kept)
+    rm -rf ./recordings/players ./recordings/chunks
     rm -f "$MARKER"
   fi
 
@@ -87,7 +91,7 @@ while :; do
     -XX:MaxTenuringThreshold=1 \
     -Dusing.aikars.flags=https://mcflags.emc.gs -Daikars.new.flags=true \
     ${JAVA_EXTRA_OPTS:-} \
-    -jar /opt/mc/paper.jar --nogui &
+    -jar /opt/mc/fabric-server-launch.jar --nogui &
   JAVA_PID=$!
 
   set +e

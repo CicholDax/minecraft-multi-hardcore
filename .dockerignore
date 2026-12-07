@@ -1,5 +1,10 @@
 # Only the sources the image needs are sent to the Docker build
 *
 !docker/
-!plugin/src/
+!mod/
+mod/build/
+mod/.gradle/
+mod/run/
 !datapack/
+!config/
+!mods.lock
