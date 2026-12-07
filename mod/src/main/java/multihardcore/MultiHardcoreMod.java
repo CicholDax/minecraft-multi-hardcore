@@ -34,6 +34,8 @@ public final class MultiHardcoreMod implements ModInitializer {
     @Override
     public void onInitialize() {
         instance = this;
+        // Paper で作ったワールドを、ワールドを読む前にバニラの配置に合わせる
+        PaperWorldMigration.run(Path.of("").toAbsolutePath(), LOGGER);
         CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) ->
                 DeathInfo.registerCommands(dispatcher, this));
         ServerLifecycleEvents.SERVER_STARTED.register(this::start);
@@ -61,7 +63,6 @@ public final class MultiHardcoreMod implements ModInitializer {
         this.server = server;
         this.dataDir = server.getServerDirectory().resolve(DATA_DIR);
         String worldId = WorldId.resolve(server.getWorldPath(LevelResource.ROOT), LOGGER);
-        LOGGER.info("Multi Hardcore: world {}", worldId);
         deathInfo = new DeathInfo(this, server, worldId);
         deathInfo.enable();
         enderChests = new EnderChestCarryOver(this, server, worldId);
@@ -74,6 +75,8 @@ public final class MultiHardcoreMod implements ModInitializer {
         if (deathInfo.isNewWorld()) {
             discord.worldStarted(deathInfo.nextWorldNumber());
         }
+        // 準備がすべて終わった印（テストもこの行を待つ）
+        LOGGER.info("Multi Hardcore: world {} is ready", worldId);
     }
 
     private void stop() {

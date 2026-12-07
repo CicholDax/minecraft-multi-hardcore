@@ -101,16 +101,20 @@ PC からなら `ssh -i <秘密鍵> ubuntu@<サーバー> sh /opt/multi-hardcore
 
 `data/` の中身（ワールド、`plugins/MultiHardcoreDeathInfo/` の記録・統計・エンダーチェスト・Discord のチャンネル ID）はそのまま使えます。ワールドの ID は Paper が残した UID を引き継ぐので、切り替えただけでは「新しいワールド」扱いになりません。
 
+Paper はワールド全体の設定（シード・ゲームルール・天気・予定）を `world/dimensions/minecraft/overworld/data/minecraft/` に置きますが、Fabric（バニラ）は `world/data/minecraft/` から読みます。MOD は起動時、ワールドを読む前に、`world_gen_settings.dat`・`game_rules.dat`・`weather.dat`・`scheduled_events.dat` が `world/data/minecraft/` に無ければ Paper の場所から写します（ログに `Copied Paper's ...` と出ます）。元のファイルは消さないので、シードはそのまま引き継がれ、Paper に戻すこともできます。
+
 1. 切り替え前にバックアップを取ります: `sudo systemctl start mc-backup.service`
 2. いまのイメージに印を付けておきます（戻すとき用）: `sudo docker tag multi-hardcore:latest multi-hardcore:paper`
 3. Fabric 版を main にマージしてから、いつも通り `deploy.sh` を実行します。初回は Minecraft 本体のダウンロードと MOD の読み込みで、起動に数分かかります。
 4. `sudo docker compose logs mc | grep "Multi Hardcore: world"` で、ワールドの ID が Paper 版の `plugins/MultiHardcoreDeathInfo/state.yml` の `world` と同じことを確かめます。
+5. `sudo docker compose logs mc | grep "Copied Paper"` で 4 つのファイルが写されたこと、`/seed` が切り替え前と同じことを確かめます。
 
 Paper 版に戻すとき:
 
 1. main を Paper 版のコミットに戻します（`git revert` で Fabric 版のマージを取り消して main にプッシュ）。
 2. `sudo docker compose down && sudo docker tag multi-hardcore:paper multi-hardcore:latest && sudo docker compose up -d --no-build`（すぐ戻すとき）、または `deploy.sh`（Paper 版をビルドし直す）。
 3. Fabric 版で書いた `plugins/MultiHardcoreDeathInfo/*.yml` は Paper 版でもそのまま読めます。Fabric 版が作った `data/mods`, `data/recordings`, `data/.fabric` は Paper 版では使われません（消してもかまいません）。
+4. Paper 版はワールド全体の設定を切り替え前に残したファイル（`world/dimensions/minecraft/overworld/data/minecraft/`）から読むので、Fabric 版の間に変わった天気・予定・ゲームルールは切り替え前の状態に戻ります（シード、ブロックとプレイヤーのデータはそのままです。ゲームルールはデータパックが起動時にかけ直します）。
 
 ### 新しいサーバーの準備（Ubuntu 24.04）
 
