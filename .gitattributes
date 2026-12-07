@@ -8,3 +8,4 @@ mod/gradlew text eol=lf
 mods.lock text eol=lf
 *.lock text eol=lf
 *.jar binary
+renderer/mod/gradlew text eol=lf

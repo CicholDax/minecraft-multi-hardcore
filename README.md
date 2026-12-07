@@ -24,6 +24,35 @@
 - 容量が増え続けないよう、死亡リプレイは7日で消し、合計が約5GBを超えたら古い順に消します。死亡以外の記録は7日で消え（ServerReplay の設定）、`/nextworld` でワールドを作り直すときにも消します。
 - 見るときは、`recordings/deaths/` の zip をクライアントの Flashback の replay フォルダ（`.minecraft/flashback/replays`）にコピーして開きます（`poc/fabric-replay/README.md` のクライアントの準備を参照）。
 
+### 動画にして Discord に自動投稿する（手元の Windows PC）
+
+`renderer/` は、手元の PC で常駐し、死亡リプレイを動画にして Discord の `#ワールド破壊者アーカイブ` にウェブフックで投稿します。サーバーでは動画を作れない（画面の描画が要る）ので、PC 側で作ります。
+
+1. 5 分ごとに、本番サーバーの `recordings/deaths/death-clips.json` を SSH で読みます（読み取りだけ）。
+2. まだ投稿していない死亡があれば、死んだ本人の録画を取ってきます。
+3. Minecraft（Fabric + Flashback + `renderer/mod` の MOD）を、普段の `.minecraft` とは別のフォルダ・オフラインで起動します。MOD がリプレイを開き、死んだ人の 1 人称視点（体力・空腹・ホットバー付き、暗視あり）で、死ぬ 30 秒前から 5 秒後までを 1280x720 30fps の mp4 に書き出して、ゲームを閉じます（1 本 1〜2 分、その間ゲームの窓が出ます）。
+4. 動画を、死因・世界の番号・生存日数を添えて投稿します。10MB に収まるようにビットレートを決め、超えたら下げて作り直します。
+
+- Minecraft がすでに動いているとき（遊んでいるとき）は作らず、次の確認でやり直します。PC が止まっていた間の分は、次に起動したときにまとめて作ります。
+- 同じクリップは二度投稿しません（`state.json`）。失敗したクリップは 3 回で諦めます。手元の録画と動画は 7 日で消します。
+- 設定・ログ・作業ファイルは `%USERPROFILE%\.deathclip-renderer\` にあります（ログは `watcher.log`、Minecraft のログは `work\minecraft-last.log`）。ウェブフックの URL と SSH の鍵の写しはここにだけ置き、リポジトリには入れません。
+
+入れ方（必要なもの: Node.js、Java 25（Eclipse Adoptium）、公式ランチャーで一度起動した Fabric 26.3、`.minecraft\mods` の Flashback と Fabric API、本番サーバーの SSH の鍵）:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File renderer\install.ps1
+```
+
+ウェブフックの URL を聞かれるので、Discord のチャンネルの設定 → 連携サービス → ウェブフック → URLをコピー で取った URL を貼ります。ログオン時に自動で起動するよう、タスクスケジューラに `DeathClipRenderer` を登録します。外すときは `renderer\uninstall.ps1`（設定や動画も消すときは `-Purge`）です。
+
+試すとき:
+
+```powershell
+node $env:USERPROFILE\.deathclip-renderer\deathclip.js --render <録画.zip> <プレイヤーのUUID> <記録の開始から死亡までの秒数>
+```
+
+Flashback は再配布が禁じられているので、`renderer/mod` はコンパイルにだけ使い、jar には入れません（`install.ps1` が手元の `.minecraft\mods` から使います）。
+
 ## Discord 連携
 
 自作の MOD が Bot として直接 Discord につなぎます（[JDA](https://github.com/discord-jda/JDA) を MOD の中に入れています）。トークンが無ければ Discord 連携なしで動きます。

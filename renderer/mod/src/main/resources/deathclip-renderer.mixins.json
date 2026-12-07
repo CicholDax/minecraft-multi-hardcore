@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "deathclip.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["ReplayServerSpectateMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

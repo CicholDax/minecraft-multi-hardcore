@@ -1,0 +1,63 @@
+// 死亡リプレイを自動で動画に書き出すクライアント MOD（Fabric）。Minecraft 26.x は難読化されていないので remap は不要
+plugins {
+	// Fabric の MOD をビルドするプラグイン
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+// Flashback の jar の場所（指定がなければ公式ランチャーの mods フォルダから探す）
+def flashbackJar = project.flashback_jar ?: ''
+// 指定がないとき
+if (flashbackJar.isEmpty()) {
+	// 公式ランチャーの mods フォルダ
+	def modsDir = new File(System.getenv('APPDATA') ?: '', '.minecraft/mods')
+	// その中の Flashback の jar を探す
+	def found = modsDir.listFiles()?.find { it.name.startsWith('Flashback-') && it.name.endsWith('.jar') }
+	// 見つかったものを使う
+	flashbackJar = found?.path ?: ''
+}
+// 見つからなければビルドできないので止める
+if (flashbackJar.isEmpty() || !new File(flashbackJar).exists()) {
+	// 対処方法を添えて止める
+	throw new GradleException("Flashback の jar が見つかりません。-Pflashback_jar=<パス> で指定してください")
+}
+
+// 依存関係
+dependencies {
+	// Minecraft 本体
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	// Fabric Loader
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	// Fabric API（クライアントのティックイベント）
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+	// Flashback はコンパイルにだけ使う（jar には入れない）
+	compileOnly files(flashbackJar)
+}
+
+// fabric.mod.json にバージョンを書き込む
+processResources {
+	// プロジェクトのバージョン
+	def version = project.version
+	// バージョンが変わったら作り直す
+	inputs.property "version", version
+	// fabric.mod.json の ${version} を置き換える
+	filesMatching("fabric.mod.json") {
+		// 置き換える値
+		expand "version": version
+	}
+}
+
+// Java 25 向けにコンパイルする
+tasks.withType(JavaCompile).configureEach {
+	// 出力する class のバージョン
+	it.options.release = 25
+	// ソースの文字コード（日本語コメントがある）
+	it.options.encoding = 'UTF-8'
+}
+
+// Java のバージョン
+java {
+	// ソースのバージョン
+	sourceCompatibility = JavaVersion.VERSION_25
+	// 出力のバージョン
+	targetCompatibility = JavaVersion.VERSION_25
+}
