@@ -4,3 +4,7 @@
 Dockerfile text eol=lf
 *.service text eol=lf
 *.timer text eol=lf
+mod/gradlew text eol=lf
+mods.lock text eol=lf
+*.lock text eol=lf
+*.jar binary

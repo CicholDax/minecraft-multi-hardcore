@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "multihardcore",
+  "version": "${version}",
+  "name": "Multi Hardcore",
+  "description": "One death ends the world for everyone: death info, next world, ender chest carry-over, stats, Discord and death replays",
+  "authors": ["CicholDax"],
+  "license": "All-Rights-Reserved",
+  "environment": "server",
+  "entrypoints": {
+    "main": ["multihardcore.MultiHardcoreMod"]
+  },
+  "mixins": ["multihardcore.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.20.0",
+    "minecraft": "~26.3",
+    "java": ">=25",
+    "fabric-api": "*",
+    "fabric-language-kotlin": "*"
+  },
+  "recommends": {
+    "server-replay": "*"
+  }
+}

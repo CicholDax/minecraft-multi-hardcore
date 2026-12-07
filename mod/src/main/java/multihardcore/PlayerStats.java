@@ -1,28 +1,23 @@
 package multihardcore;
 
-import java.io.File;
-import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.bukkit.Bukkit;
-import org.bukkit.Material;
-import org.bukkit.Statistic;
-import org.bukkit.configuration.ConfigurationSection;
-import org.bukkit.configuration.file.YamlConfiguration;
-import org.bukkit.entity.Player;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.Listener;
-import org.bukkit.event.player.PlayerQuitEvent;
-import org.bukkit.plugin.java.JavaPlugin;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.stats.ServerStatsCounter;
+import net.minecraft.stats.Stats;
+import net.minecraft.world.level.block.Blocks;
+import org.slf4j.Logger;
 
 // ランキング用にプレイヤーごとの統計を集める。
 // バニラの統計はワールドと一緒に消えるので、今のワールドの値を定期的に stats.yml へ写しておき、
 // 違うワールドで起動したら前のワールドの分を累計に足す（/nextworld でも reset-world.bat でも同じ）。
-final class PlayerStats implements Listener {
+final class PlayerStats {
     private static final long SAVE_INTERVAL_TICKS = 20L * 60;
     private static final long TICKS_PER_SECOND = 20L;
 
@@ -67,33 +62,35 @@ final class PlayerStats implements Listener {
     record Row(String name, long value) {
     }
 
-    private final JavaPlugin plugin;
+    private final MultiHardcoreMod mod;
+    private final MinecraftServer server;
+    private final Logger logger;
     private final String worldId;
-    private final File file;
+    private final Path file;
     private final Map<UUID, Entry> current = new HashMap<>();
     private final Map<UUID, Entry> totals = new HashMap<>();
 
-    PlayerStats(JavaPlugin plugin, String worldId) {
-        this.plugin = plugin;
+    PlayerStats(MultiHardcoreMod mod, MinecraftServer server, String worldId) {
+        this.mod = mod;
+        this.server = server;
+        this.logger = mod.logger();
         this.worldId = worldId;
-        this.file = new File(plugin.getDataFolder(), "stats.yml");
+        this.file = mod.dataDir().resolve("stats.yml");
     }
 
     void enable() {
         load();
-        plugin.getServer().getPluginManager().registerEvents(this, plugin);
-        plugin.getServer().getScheduler().runTaskTimer(plugin, this::saveAll, SAVE_INTERVAL_TICKS, SAVE_INTERVAL_TICKS);
+        mod.scheduler().repeat(this::saveAll, SAVE_INTERVAL_TICKS, SAVE_INTERVAL_TICKS);
     }
 
-    @EventHandler
-    public void onPlayerQuit(PlayerQuitEvent event) {
-        store(event.getPlayer());
+    void onPlayerQuit(ServerPlayer player) {
+        store(player);
         save();
     }
 
     // ワールドを消す直前やサーバー停止時にも呼ぶ
     void saveAll() {
-        for (Player player : Bukkit.getOnlinePlayers()) {
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             store(player);
         }
         save();
@@ -117,23 +114,24 @@ final class PlayerStats implements Listener {
         return sum;
     }
 
-    private void store(Player player) {
-        long diamonds = player.getStatistic(Statistic.MINE_BLOCK, Material.DIAMOND_ORE)
-                + player.getStatistic(Statistic.MINE_BLOCK, Material.DEEPSLATE_DIAMOND_ORE);
-        Entry entry = new Entry(player.getName(),
-                player.getStatistic(Statistic.PLAY_ONE_MINUTE) / TICKS_PER_SECOND,
+    private void store(ServerPlayer player) {
+        ServerStatsCounter stats = player.getStats();
+        long diamonds = stats.getValue(Stats.BLOCK_MINED.get(Blocks.DIAMOND_ORE))
+                + stats.getValue(Stats.BLOCK_MINED.get(Blocks.DEEPSLATE_DIAMOND_ORE));
+        Entry entry = new Entry(player.getPlainTextName(),
+                stats.getValue(Stats.CUSTOM.get(Stats.PLAY_TIME)) / TICKS_PER_SECOND,
                 diamonds,
-                player.getStatistic(Statistic.DEATHS),
+                stats.getValue(Stats.CUSTOM.get(Stats.DEATHS)),
                 1);
         synchronized (this) {
-            current.put(player.getUniqueId(), entry);
+            current.put(player.getUUID(), entry);
         }
     }
 
     private synchronized void load() {
-        YamlConfiguration data = YamlConfiguration.loadConfiguration(file);
-        read(data.getConfigurationSection("totals"), totals);
-        read(data.getConfigurationSection("current"), current);
+        YamlFile data = YamlFile.load(file, logger);
+        read(data, "totals", totals);
+        read(data, "current", current);
         if (!worldId.equals(data.getString("world", worldId))) {
             current.forEach((id, entry) -> totals.merge(id, entry, Entry::plus));
             current.clear();
@@ -142,30 +140,25 @@ final class PlayerStats implements Listener {
     }
 
     private synchronized void save() {
-        YamlConfiguration data = new YamlConfiguration();
+        YamlFile data = YamlFile.empty(file, logger);
         data.set("world", worldId);
         write(data, "current", current);
         write(data, "totals", totals);
-        try {
-            plugin.getDataFolder().mkdirs();
-            data.save(file);
-        } catch (IOException e) {
-            plugin.getLogger().severe("Could not save " + file + ": " + e);
+        data.save();
+    }
+
+    private static void read(YamlFile data, String section, Map<UUID, Entry> into) {
+        for (String id : data.keys(section)) {
+            String p = section + "." + id;
+            try {
+                into.put(UUID.fromString(id), new Entry(data.getString(p + ".name", "?"), data.getLong(p + ".play-seconds"),
+                        data.getLong(p + ".diamonds"), data.getLong(p + ".deaths"), data.getLong(p + ".worlds")));
+            } catch (IllegalArgumentException ignored) {
+            }
         }
     }
 
-    private static void read(ConfigurationSection section, Map<UUID, Entry> into) {
-        if (section == null) {
-            return;
-        }
-        for (String id : section.getKeys(false)) {
-            ConfigurationSection s = section.getConfigurationSection(id);
-            into.put(UUID.fromString(id), new Entry(s.getString("name"), s.getLong("play-seconds"),
-                    s.getLong("diamonds"), s.getLong("deaths"), s.getLong("worlds")));
-        }
-    }
-
-    private static void write(YamlConfiguration data, String path, Map<UUID, Entry> entries) {
+    private static void write(YamlFile data, String path, Map<UUID, Entry> entries) {
         entries.forEach((id, entry) -> {
             String p = path + "." + id;
             data.set(p + ".name", entry.name());
