@@ -10,16 +10,19 @@ New-Item -ItemType Directory -Force "$Dir\mods", "$Dir\config\server-replay" | O
 
 # Fabric server launcher (latest loader and stable installer for this Minecraft version)
 $loader = (Invoke-RestMethod -Headers $ua "https://meta.fabricmc.net/v2/versions/loader/$mc")[0].loader.version
-$installer = (Invoke-RestMethod -Headers $ua "https://meta.fabricmc.net/v2/versions/installer" | Where-Object stable | Select-Object -First 1).version
+# Windows PowerShell 5.1 passes a JSON array down the pipeline as one object, so unroll it with @() first
+$installers = @(Invoke-RestMethod -Headers $ua "https://meta.fabricmc.net/v2/versions/installer")
+$installer = ($installers | ForEach-Object { $_ } | Where-Object { $_.stable } | Select-Object -First 1).version
+if (-not $installer) { throw "Fabric installer version not found" }
 Write-Host "Fabric loader $loader / installer $installer"
 Invoke-WebRequest -Headers $ua -OutFile "$Dir\fabric-server.jar" "https://meta.fabricmc.net/v2/versions/loader/$mc/$loader/$installer/server/jar"
 
 # Mods from Modrinth: newest Fabric build for this Minecraft version
 foreach ($slug in "fabric-api", "fabric-language-kotlin", "server-replay") {
   $q = 'loaders=["fabric"]&game_versions=["' + $mc + '"]'
-  $v = (Invoke-RestMethod -Headers $ua "https://api.modrinth.com/v2/project/$slug/version?$q")
+  $v = @(Invoke-RestMethod -Headers $ua "https://api.modrinth.com/v2/project/$slug/version?$q" | ForEach-Object { $_ })
   if (-not $v) { throw "$slug has no Fabric build for $mc" }
-  $f = $v[0].files | Where-Object primary | Select-Object -First 1
+  $f = $v[0].files | ForEach-Object { $_ } | Where-Object { $_.primary } | Select-Object -First 1
   if (-not $f) { $f = $v[0].files[0] }
   Write-Host "$slug $($v[0].version_number)"
   Get-ChildItem "$Dir\mods" -Filter "$slug*" -ErrorAction SilentlyContinue | Remove-Item
