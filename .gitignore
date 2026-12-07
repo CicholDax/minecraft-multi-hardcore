@@ -20,5 +20,7 @@
 !plugin/**
 !tests/
 !tests/**
+!poc/
+!poc/**
 plugin/build/
 tests/node_modules/
