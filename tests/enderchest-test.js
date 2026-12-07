@@ -22,7 +22,8 @@ function startServer() {
     const onData = d => {
       const s = d.toString(); log += s;
       if (/Press any key/.test(s)) srv.stdin.write('\n');
-      if (/Done \([\d.,]+s\)! For help/.test(log)) resolve();
+      // The mod sets itself up right after "Done" (Fabric SERVER_STARTED): wait for it too
+      if (/Done \([\d.,]+s\)! For help/.test(log) && /Multi Hardcore: world/.test(log)) resolve();
     };
     srv.stdout.on('data', onData); srv.stderr.on('data', onData);
     srv.on('exit', c => reject(new Error('server exited ' + c)));
@@ -150,4 +151,9 @@ const nextWorld = async bot => {
 
   console.log(`\n${results.filter(Boolean).length}/${results.length} passed`);
   process.exit(results.every(Boolean) ? 0 : 1);
-})().catch(e => { console.error('ERROR', e); console.error(log.slice(-3000)); try { srv.kill(); } catch {} process.exit(2); });
+})().catch(e => {
+  console.error('ERROR', e); console.error(log.slice(-3000));
+  // Ask the server to stop so no Java process is left behind holding the port
+  try { srv.stdin.write('stop\n'); } catch {}
+  setTimeout(() => { try { srv.kill(); } catch {} process.exit(2); }, 20000);
+});
