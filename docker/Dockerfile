@@ -59,7 +59,7 @@ RUN chmod 755 /opt/mc/entrypoint.sh /opt/mc/rcon.sh
 USER minecraft
 WORKDIR /data
 VOLUME /data
-EXPOSE 25565/tcp 19132/udp
+EXPOSE 25565/tcp 19132/tcp 19132/udp
 
 ENV MEMORY=4G \
     EULA=false

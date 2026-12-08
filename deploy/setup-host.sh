@@ -3,7 +3,7 @@
 # Clone the repository to /opt/multi-hardcore first (see README), then run from there:
 #   sudo sh /opt/multi-hardcore/deploy/setup-host.sh
 # - Docker from the Ubuntu archive (so unattended security updates cover it)
-# - opens 25565/tcp (Java) and 19132/udp (Bedrock, Geyser) in the OS firewall (Oracle Cloud images reject everything except SSH)
+# - opens 25565/tcp (Java) and 19132/tcp+udp (Bedrock, Geyser) in the OS firewall (Oracle Cloud images reject everything except SSH)
 # - SSH: keys only, no root login
 # - automatic security updates with a reboot at 05:00 when needed
 # - 2GB swap as a safety net, timezone Asia/Tokyo
@@ -42,6 +42,8 @@ allow_port() {
 }
 allow_port tcp "$GAME_PORT"
 allow_port udp "$BEDROCK_PORT"
+# Geyser (NetherNet) takes the first connection over TCP on the same port
+allow_port tcp "$BEDROCK_PORT"
 # Docker manages its own NAT/FORWARD rules at runtime; never save them into rules.v4.
 # Load the saved rules first, so Docker's rules are added on top of them at boot.
 mkdir -p /etc/systemd/system/docker.service.d
