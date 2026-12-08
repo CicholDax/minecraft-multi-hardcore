@@ -1,4 +1,4 @@
-# Multi Hardcore server image (Fabric + our own mod + datapack + ServerReplay).
+# Multi Hardcore server image (Fabric + our own mod + datapack + ServerReplay + Geyser/Floodgate).
 # Build from the repository root:  docker compose build
 # Works on both x86_64 and arm64 (Oracle Cloud A1).
 
@@ -59,7 +59,7 @@ RUN chmod 755 /opt/mc/entrypoint.sh /opt/mc/rcon.sh
 USER minecraft
 WORKDIR /data
 VOLUME /data
-EXPOSE 25565/tcp
+EXPOSE 25565/tcp 19132/udp
 
 ENV MEMORY=4G \
     EULA=false

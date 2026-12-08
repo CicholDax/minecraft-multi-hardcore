@@ -75,13 +75,35 @@ Flashback は再配布が禁じられているので、`renderer/mod` はコン�
 New-Item -ItemType Directory -Force plugins\DiscordSRV | Out-Null; Read-Host "トークン" | Set-Content -NoNewline -Encoding ascii plugins\DiscordSRV\.token
 ```
 
+## 統合版（Bedrock）からの参加
+
+[Geyser](https://geysermc.org/) と [Floodgate](https://modrinth.com/mod/floodgate)（どちらも Fabric 版、`mods.lock` で固定）で、統合版のプレイヤーも同じワールドに入れます。統合版の人は Java 版のアカウントが要りません（Xbox / Microsoft アカウントで入ります）。
+
+- 統合版の接続先は Java 版と同じアドレスで、ポートは **19132**（UDP）です。「サーバー」タブ → 「サーバーを追加」で入れます。
+- 入れるのはスマホ（iOS / Android）と Windows 版です。Switch・PlayStation・Xbox は外部サーバーを直接追加できないので、別の工夫（DNS の書き換えや中継アプリ）が要ります。
+- 統合版の人の名前には頭に `.` が付きます（例: `.Steve`。Java 版の人と名前が被らないようにするため）。空白は `_` になります。ランキング・エンダーチェスト・統計は UUID で管理しているので、名前の印はそのまま表示されるだけです。ホワイトリストを使うときは、統合版の人は `/fwhitelist add <名前>`（Floodgate のコマンド）で足します。
+- 統合版の人は署名付きチャットを使えないので、`enforce-secure-profile=false` にしています（`true` だと入れてもチャットできません）。Docker では起動のたびに `false` にします。
+- Geyser と Floodgate の設定は初回起動時に `data/config/Geyser-Fabric/` と `data/config/floodgate/` に作られます（既定のままで動きます）。`data/config/floodgate/key.pem` は Geyser と Floodgate が使う鍵なので消さないでください（消えても次の起動で作り直されます）。
+- 終了画面の「次の世界へ」ボタン（ダイアログ）が統合版で出ないときは、チャットで `/nextworld` を実行します。
+- 死亡リプレイは統合版の人も記録されます（サーバー側で Java 版としてふるまうため）。
+- Java 版の新しいバージョンに Geyser が追いつくまで数日〜数週間かかることがあります。Minecraft を更新するときは、Geyser と Floodgate が新しいバージョンに対応していることを Modrinth で確かめてから `mods.lock` を更新してください。
+
+### ポートを開ける（Oracle Cloud）
+
+統合版は UDP の 19132 番を使うので、Java 版の 25565（TCP）に加えて開けます。
+
+1. Oracle Cloud のコンソールで、インスタンスのサブネットのセキュリティ・リスト（または NSG）に、イングレス・ルールを足します: ソース CIDR `0.0.0.0/0`、IP プロトコル **UDP**、宛先ポート範囲 `19132`。
+2. サーバーの OS のファイアウォールは、`sudo sh /opt/multi-hardcore/deploy/setup-host.sh` をもう一度実行すると開きます（何度実行しても大丈夫です。SSH のルールの直後に 19132/udp を許可するルールを足し、`/etc/iptables/rules.v4` にも書きます）。
+
+3. デプロイ（`deploy.sh`）すると、コンテナが 19132/udp を公開して起動し直します。`sudo docker compose logs mc | grep -i geyser` で Geyser が起動したことを確かめます。
+
 ## 構成
 
 | パス | 役割 |
 |---|---|
 | `datapack/multi_hardcore` | 死亡の検知と全員のスペクテイター化、ゲームルール。`start.bat` が起動のたびに `world/datapacks` へコピーする |
 | `mod/` | 自作の Fabric MOD（Gradle）。死因の表示、ボタン、前のワールドの通知（`plugins/MultiHardcoreDeathInfo/state.yml` に状態を保存）、エンダーチェストの引き継ぎ、統計、Discord、死亡リプレイ |
-| `mods.lock` | サーバーに入れる Fabric のファイル（Fabric サーバー、Fabric API、Fabric Language Kotlin、ServerReplay、Lithium、FerriteCore）のバージョンと SHA-512 |
+| `mods.lock` | サーバーに入れる Fabric のファイル（Fabric サーバー、Fabric API、Fabric Language Kotlin、ServerReplay、Lithium、FerriteCore、Geyser、Floodgate）のバージョンと SHA-512 |
 | `config/server-replay.json` | ServerReplay の設定（全員を自動で記録、`recordings/` に保存、7日で削除） |
 | `build.bat` | `mods.lock` のファイルをダウンロードし、MOD をビルドして `mods` に入れる |
 | `start.bat` | 起動。`next-world.requested` があればワールドと死亡以外の記録を消して再起動する |
@@ -103,10 +125,10 @@ Minecraft を更新したときは、`mod/gradle.properties`（Minecraft、Fabri
 
 ## Docker でのサーバー運用（Linux）
 
-`compose.yaml` と `docker/` で、Fabric、自作の MOD、ServerReplay、Lithium、データパックを1つのイメージにまとめます。x86_64 と arm64（Oracle Cloud の A1 など）の両方で動きます。MOD はイメージを作るときに Gradle でビルドし、ほかのファイルは `mods.lock` の SHA-512 を確かめてから入れます。
+`compose.yaml` と `docker/` で、Fabric、自作の MOD、ServerReplay、Lithium、Geyser、Floodgate、データパックを1つのイメージにまとめます。x86_64 と arm64（Oracle Cloud の A1 など）の両方で動きます。MOD はイメージを作るときに Gradle でビルドし、ほかのファイルは `mods.lock` の SHA-512 を確かめてから入れます。
 
 - ワールドやプレイヤー一覧、MOD のデータ、リプレイは `compose.yaml` の隣の `data/` に置きます。移行は `data/` と `.env` を運ぶだけです。
-- ポートは 25565 で、公開するのはゲームのポートだけです。RCON はコンテナの中だけで使います（バックアップとヘルスチェック用）。
+- ポートは 25565（Java 版、TCP）と 19132（統合版、UDP）で、公開するのはゲームのポートだけです。RCON はコンテナの中だけで使います（バックアップとヘルスチェック用）。
 - `/nextworld` のワールド削除と再起動はコンテナの中で行います。クラッシュやホストの再起動の後も自動で起動します。
 - 初回起動時に `docker/server.properties`（ハードコア、最大5人、ホワイトリストなし）を `data/server.properties` にコピーします。以降は `data/server.properties` を編集します。
 - `data/mods` と `data/config/server-replay/config.json` は起動のたびにイメージの内容で置き換えます。
@@ -148,7 +170,7 @@ Paper 版に戻すとき:
 ### 新しいサーバーの準備（Ubuntu 24.04）
 
 1. サーバーで鍵を作り（`ssh-keygen -t ed25519 -f ~/.ssh/github-deploy -N ""`）、公開鍵を GitHub のリポジトリの Settings → Deploy keys に読み取り専用で登録します。
-2. クローンして初期設定をします。Docker、ファイアウォール（25565 を開ける）、SSH の鍵認証のみ化、自動セキュリティ更新（必要なら 05:00 に再起動）、スワップ、6時間ごとのバックアップ（`/var/backups/multi-hardcore`、7日保存、合計20GBまで）を設定します。
+2. クローンして初期設定をします。Docker、ファイアウォール（25565/tcp と 19132/udp を開ける）、SSH の鍵認証のみ化、自動セキュリティ更新（必要なら 05:00 に再起動）、スワップ、6時間ごとのバックアップ（`/var/backups/multi-hardcore`、7日保存、合計20GBまで）を設定します。
 
 ```
 sudo install -d -o ubuntu -g ubuntu /opt/multi-hardcore

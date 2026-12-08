@@ -3,7 +3,7 @@
 # Clone the repository to /opt/multi-hardcore first (see README), then run from there:
 #   sudo sh /opt/multi-hardcore/deploy/setup-host.sh
 # - Docker from the Ubuntu archive (so unattended security updates cover it)
-# - opens 25565/tcp in the OS firewall (Oracle Cloud images reject everything except SSH)
+# - opens 25565/tcp (Java) and 19132/udp (Bedrock, Geyser) in the OS firewall (Oracle Cloud images reject everything except SSH)
 # - SSH: keys only, no root login
 # - automatic security updates with a reboot at 05:00 when needed
 # - 2GB swap as a safety net, timezone Asia/Tokyo
@@ -12,6 +12,7 @@ set -eu
 
 APP_DIR=/opt/multi-hardcore
 GAME_PORT=25565
+BEDROCK_PORT=19132
 
 [ "$(id -u)" -eq 0 ] || { echo "Run as root (sudo)." >&2; exit 1; }
 [ -d "$APP_DIR/.git" ] || { echo "Clone the repository to $APP_DIR first (see README)." >&2; exit 1; }
@@ -23,16 +24,24 @@ systemctl enable --now docker
 
 timedatectl set-timezone Asia/Tokyo
 
-# ---- Firewall: allow the game port, keep everything else as is ----
+# ---- Firewall: allow the game ports, keep everything else as is ----
+# allow_port PROTO PORT: accept new connections, both now and in the saved rules
 RULES=/etc/iptables/rules.v4
-if [ -f "$RULES" ] && ! grep -q -- "--dport $GAME_PORT " "$RULES"; then
-  # insert right after the SSH rule, i.e. before the final REJECT
-  sed -i "/-A INPUT -p tcp -m state --state NEW -m tcp --dport 22 -j ACCEPT/a -A INPUT -p tcp -m state --state NEW -m tcp --dport $GAME_PORT -j ACCEPT" "$RULES"
-fi
-if ! iptables -C INPUT -p tcp -m state --state NEW -m tcp --dport "$GAME_PORT" -j ACCEPT 2>/dev/null; then
-  SSH_LINE=$(iptables -L INPUT --line-numbers -n | awk '/dpt:22$/ { print $1; exit }')
-  iptables -I INPUT "$((${SSH_LINE:-1} + 1))" -p tcp -m state --state NEW -m tcp --dport "$GAME_PORT" -j ACCEPT
-fi
+allow_port() {
+  rule="-p $1 -m state --state NEW -m $1 --dport $2 -j ACCEPT"
+  if [ -f "$RULES" ] && ! grep -q -- "-A INPUT $rule" "$RULES"; then
+    # insert right after the SSH rule, i.e. before the final REJECT
+    sed -i "/-A INPUT -p tcp -m state --state NEW -m tcp --dport 22 -j ACCEPT/a -A INPUT $rule" "$RULES"
+  fi
+  # shellcheck disable=SC2086
+  if ! iptables -C INPUT $rule 2>/dev/null; then
+    SSH_LINE=$(iptables -L INPUT --line-numbers -n | awk '/dpt:22$/ { print $1; exit }')
+    # shellcheck disable=SC2086
+    iptables -I INPUT "$((${SSH_LINE:-1} + 1))" $rule
+  fi
+}
+allow_port tcp "$GAME_PORT"
+allow_port udp "$BEDROCK_PORT"
 # Docker manages its own NAT/FORWARD rules at runtime; never save them into rules.v4.
 # Load the saved rules first, so Docker's rules are added on top of them at boot.
 mkdir -p /etc/systemd/system/docker.service.d
