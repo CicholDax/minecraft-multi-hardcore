@@ -29,6 +29,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.phys.Vec3;
 import org.bytedeco.ffmpeg.avcodec.AVPacket;
+import org.bytedeco.ffmpeg.global.avutil;
 import org.bytedeco.javacv.FFmpegFrameGrabber;
 import org.bytedeco.javacv.FFmpegFrameRecorder;
 import org.joml.Vector3d;
@@ -230,11 +231,11 @@ public final class DeathClipRenderer implements ClientModInitializer {
             EditorScene scene = editorState.getCurrentScene(stamp);
             scene.keyframeTracks.clear();
             KeyframeTrack camera = new KeyframeTrack(CameraKeyframeType.INSTANCE);
-            // 最初はゆっくり、だんだん速く昇る
+            // ゆっくり浮き上がり、途中で速く昇り、上空でまたゆっくりになって町を見せる（Flashback の EASE_IN は「到着側で減速」なので使わない）
             camera.keyframesByTick.put(start, new CameraKeyframe(new Vector3d(x, y + ASCENT_START_HEIGHT, z),
-                    0.0f, 90.0f, 0.0f, InterpolationType.EASE_IN));
+                    0.0f, 90.0f, 0.0f, InterpolationType.EASE_IN_OUT));
             camera.keyframesByTick.put(end, new CameraKeyframe(new Vector3d(x, y + ASCENT_END_HEIGHT, z),
-                    ASCENT_TURN_DEGREES, 90.0f, 0.0f, InterpolationType.EASE_IN));
+                    ASCENT_TURN_DEGREES, 90.0f, 0.0f, InterpolationType.EASE_IN_OUT));
             scene.keyframeTracks.add(camera);
             // 死んだ本人は映さない（過去の町に本人が歩いていると変なので）
             editorState.hideDuringExport.add(job.target);
@@ -308,8 +309,18 @@ public final class DeathClipRenderer implements ClientModInitializer {
                     grabber.getImageWidth(), grabber.getImageHeight(), grabber.getAudioChannels())) {
                 recorder.setFormat("mp4");
                 recorder.start(grabber.getFormatContext());
+                // 音声（AAC）は頭に助走が付くので、2 本目の先頭が 1 本目の末尾と少し重なる。
+                // 時刻が戻るパケットは mp4 に書けないので、重なった音声のパケットは捨てる
+                long lastAudioDts = Long.MIN_VALUE;
                 AVPacket packet;
                 while ((packet = grabber.grabPacket()) != null) {
+                    int type = grabber.getFormatContext().streams(packet.stream_index()).codecpar().codec_type();
+                    if (type == avutil.AVMEDIA_TYPE_AUDIO) {
+                        if (packet.dts() <= lastAudioDts) {
+                            continue;
+                        }
+                        lastAudioDts = packet.dts();
+                    }
                     recorder.recordPacket(packet);
                 }
                 recorder.stop();
