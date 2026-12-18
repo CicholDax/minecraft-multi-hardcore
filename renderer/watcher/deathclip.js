@@ -217,7 +217,7 @@ async function render(config, { replay, target, deathSeconds, output, bitrate, a
   const deathTick = Math.round(deathSeconds * 20);
   const job = {
     replay, output, result: output + '.result.json', target,
-    startTick: Math.max(0, deathTick - BEFORE_SECONDS * 20), endTick: deathTick + AFTER_SECONDS * 20,
+    startTick: Math.max(0, deathTick - BEFORE_SECONDS * 20), endTick: deathTick + AFTER_SECONDS * 20, deathTick,
     width: 1280, height: 720, fps: 30, bitrate, audio: true,
   };
   if (ascent) {

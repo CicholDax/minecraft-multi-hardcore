@@ -10,8 +10,10 @@ import com.moulberry.flashback.combo_options.VideoContainer;
 import com.moulberry.flashback.exporting.ExportJob;
 import com.moulberry.flashback.exporting.ExportSettings;
 import com.moulberry.flashback.keyframe.impl.CameraKeyframe;
+import com.moulberry.flashback.keyframe.impl.TickrateKeyframe;
 import com.moulberry.flashback.keyframe.interpolation.InterpolationType;
 import com.moulberry.flashback.keyframe.types.CameraKeyframeType;
+import com.moulberry.flashback.keyframe.types.SpeedKeyframeType;
 import com.moulberry.flashback.playback.ReplayServer;
 import com.moulberry.flashback.state.EditorScene;
 import com.moulberry.flashback.state.EditorState;
@@ -50,6 +52,10 @@ public final class DeathClipRenderer implements ClientModInitializer {
     private static final double ASCENT_START_HEIGHT = 1.8;
     private static final double ASCENT_END_HEIGHT = 90.0;
     private static final float ASCENT_TURN_DEGREES = 120.0f;
+    // 死んですぐ抜けた人の録画は GAME OVER がほとんど映らずに終わる。死亡後の映像がこのティック数より短ければ、
+    // 最後の画面をこの秒数だけ止めてから昇天カットに移る
+    private static final int HOLD_IF_SHORTER_TICKS = 40;
+    private static final float HOLD_SECONDS = 2.5f;
 
     private Job job;
     private Path jobFile;
@@ -151,6 +157,17 @@ public final class DeathClipRenderer implements ClientModInitializer {
             EditorScene scene = editorState.getCurrentScene(stamp);
             // カメラのキーフレームは置かない（視点は死んだプレイヤーに付けたまま）
             scene.keyframeTracks.clear();
+            if (job.ascent != null && job.deathTick >= 0 && total - job.deathTick < HOLD_IF_SHORTER_TICKS && end - start > 1) {
+                // 最後の 1 ティックを HOLD_SECONDS 秒かけて再生する（ほぼ静止画になる）。
+                // コマの刻み（30fps なら 2/3 ティック）の都合で途中から入るので、残りの分で速さを決める
+                double step = 20.0 / job.fps;
+                int before = end - 1 - start;
+                double remaining = 1.0 - (Math.ceil(before / step - 1e-6) * step - before);
+                KeyframeTrack speed = new KeyframeTrack(SpeedKeyframeType.INSTANCE);
+                speed.keyframesByTick.put(end - 1, new TickrateKeyframe((float) (remaining / HOLD_SECONDS), InterpolationType.HOLD));
+                scene.keyframeTracks.add(speed);
+                LOGGER.info("The replay ends {} ticks after the death: holding the last picture", total - job.deathTick);
+            }
             // 音は死んだプレイヤーの位置で聞こえるようにする
             editorState.audioSourceEntity = job.target;
             // 洞窟や夜でも何が起きたか見えるように暗視にする
@@ -400,7 +417,7 @@ public final class DeathClipRenderer implements ClientModInitializer {
         }
     }
 
-    private record Job(Path replay, Path output, Path result, UUID target, int startTick, int endTick,
+    private record Job(Path replay, Path output, Path result, UUID target, int startTick, int endTick, int deathTick,
                        int width, int height, double fps, int bitrate, boolean audio, Ascent ascent) {
         static Job read(Path file) throws IOException {
             JsonObject json = new Gson().fromJson(Files.readString(file, StandardCharsets.UTF_8), JsonObject.class);
@@ -410,6 +427,7 @@ public final class DeathClipRenderer implements ClientModInitializer {
                     UUID.fromString(json.get("target").getAsString()),
                     json.get("startTick").getAsInt(),
                     json.get("endTick").getAsInt(),
+                    json.has("deathTick") ? json.get("deathTick").getAsInt() : -1,
                     json.has("width") ? json.get("width").getAsInt() : 1280,
                     json.has("height") ? json.get("height").getAsInt() : 720,
                     json.has("fps") ? json.get("fps").getAsDouble() : 30.0,
