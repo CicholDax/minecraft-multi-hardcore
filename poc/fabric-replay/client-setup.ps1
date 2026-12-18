@@ -1,10 +1,10 @@
-# Death replay PoC: install Fabric Loader 26.3 + Fabric API + Flashback into the Minecraft client.
-# Run once after the official launcher has started vanilla 26.3 at least once.
+# Death replay PoC: install Fabric Loader 26.4 + Fabric API + Flashback into the Minecraft client.
+# Run once after the official launcher has started vanilla 26.4 at least once.
 #   powershell -ExecutionPolicy Bypass -File client-setup.ps1
 $ErrorActionPreference = "Stop"
 # Windows PowerShell 5.1 downloads very slowly while drawing its progress bar
 $ProgressPreference = "SilentlyContinue"
-$mc = "26.3"
+$mc = "26.4"
 $ua = @{ "User-Agent" = "multi-hardcore-poc" }
 $game = Join-Path $env:APPDATA ".minecraft"
 if (-not (Test-Path "$game\launcher_profiles.json")) { throw "Start Minecraft $mc once from the official launcher first ($game not set up)" }
@@ -14,7 +14,7 @@ $java = "java"
 Get-ChildItem "C:\Program Files\Eclipse Adoptium" -Directory -Filter "jdk-*" -ErrorAction SilentlyContinue |
   Where-Object { $_.Name -match '^jdk-(2[5-9]|3\d)' } | ForEach-Object { if (Test-Path "$($_.FullName)\bin\java.exe") { $java = "$($_.FullName)\bin\java.exe" } }
 
-# Fabric installer (CLI) -> adds a "fabric-loader-26.3" profile to the launcher
+# Fabric installer (CLI) -> adds a "fabric-loader-26.4" profile to the launcher
 $installers = @(Invoke-RestMethod -Headers $ua "https://meta.fabricmc.net/v2/versions/installer")
 $inst = $installers | ForEach-Object { $_ } | Where-Object { $_.stable } | Select-Object -First 1
 $jar = Join-Path $env:TEMP "fabric-installer-$($inst.version).jar"

@@ -1,11 +1,11 @@
-# Death replay PoC: Fabric 26.3 test server with ServerReplay (Flashback format).
+# Death replay PoC: Fabric 26.4 test server with ServerReplay (Flashback format).
 # Builds a separate test server in the given folder (default: .\server). Does not touch the real server.
 #   powershell -ExecutionPolicy Bypass -File setup.ps1 [-Dir <folder>]
 param([string]$Dir = (Join-Path $PSScriptRoot "server"))
 $ErrorActionPreference = "Stop"
 # Windows PowerShell 5.1 downloads very slowly while drawing its progress bar
 $ProgressPreference = "SilentlyContinue"
-$mc = "26.3"
+$mc = "26.4"
 $ua = @{ "User-Agent" = "multi-hardcore-poc" }
 
 New-Item -ItemType Directory -Force "$Dir\mods", "$Dir\config\server-replay" | Out-Null

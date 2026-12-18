@@ -46,7 +46,7 @@ const DEFAULTS = {
   remoteHistory: '/opt/multi-hardcore/data/plugins/MultiHardcoreDeathInfo/history.yml',
   // 公式ランチャーのフォルダ（Minecraft 本体・ライブラリ・アセット・Flashback をここから使う）
   minecraftDir: path.join(process.env.APPDATA || '', '.minecraft'),
-  version: 'fabric-loader-0.20.1-26.3',
+  version: 'fabric-loader-0.20.1-26.4.1',
   javaPath: 'C:\\Program Files\\Eclipse Adoptium\\jdk-25.0.4.7-hotspot\\bin\\javaw.exe',
   memory: '4G',
   intervalMinutes: 5,

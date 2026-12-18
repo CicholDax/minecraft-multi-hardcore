@@ -1,4 +1,4 @@
-// E2E test: real Fabric 26.3 server (our mod + datapack) + real clients. Usage: node e2e.js <serverDir>
+// E2E test: real Fabric 26.4.1 server (our mod + datapack) + real clients. Usage: node e2e.js <serverDir>
 const { spawn } = require('child_process');
 const path = require('path');
 const mc = require('minecraft-protocol');

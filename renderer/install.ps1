@@ -13,7 +13,7 @@ $ErrorActionPreference = "Stop"
 $Home_ = Join-Path $env:USERPROFILE ".deathclip-renderer"
 $GameMods = Join-Path $Home_ "game\mods"
 $Minecraft = Join-Path $env:APPDATA ".minecraft"
-$Version = "fabric-loader-0.20.1-26.3"
+$Version = "fabric-loader-0.20.1-26.4.1"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $TaskName = "DeathClipRenderer"
 

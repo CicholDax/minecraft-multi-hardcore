@@ -1,6 +1,6 @@
 # マルチハードコアサーバー
 
-誰か1人でも死んだらワールドが終了するマルチ用ハードコアサーバーです。Fabric（Minecraft 26.3）と自作の MOD で動きます。死んだ瞬間のリプレイを [ServerReplay](https://modrinth.com/mod/server-replay) で残します。
+誰か1人でも死んだらワールドが終了するマルチ用ハードコアサーバーです。Fabric（Minecraft 26.4.1）と自作の MOD で動きます。死んだ瞬間のリプレイを [ServerReplay](https://modrinth.com/mod/server-replay) で残します。
 
 ## 動作
 
@@ -37,7 +37,7 @@
 - 同じクリップは二度投稿しません（`state.json`）。失敗したクリップは 3 回で諦めます。手元の録画と動画は 7 日で消します。
 - 設定・ログ・作業ファイルは `%USERPROFILE%\.deathclip-renderer\` にあります（ログは `watcher.log`、Minecraft のログは `work\minecraft-last.log`）。ウェブフックの URL と SSH の鍵の写しはここにだけ置き、リポジトリには入れません。
 
-入れ方（必要なもの: Node.js、Java 25（Eclipse Adoptium）、公式ランチャーで一度起動した Fabric 26.3、`.minecraft\mods` の Flashback と Fabric API、本番サーバーの SSH の鍵）:
+入れ方（必要なもの: Node.js、Java 25（Eclipse Adoptium）、公式ランチャーで一度起動した Fabric 26.4.1、`.minecraft\mods` の Flashback と Fabric API、本番サーバーの SSH の鍵）:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File renderer\install.ps1
@@ -76,6 +76,8 @@ New-Item -ItemType Directory -Force plugins\DiscordSRV | Out-Null; Read-Host "�
 ```
 
 ## 統合版（Bedrock）からの参加
+
+> **26.4.1 では一時停止中です。** Geyser が 26.4.1 に未対応のため、`mods.lock` で Geyser と Floodgate をコメントアウトしています。対応版が出たら行を戻して更新します（ポートや `enforce-secure-profile` などの設定は残しています）。
 
 [Geyser](https://geysermc.org/) と [Floodgate](https://modrinth.com/mod/floodgate)（どちらも Fabric 版、`mods.lock` で固定）で、統合版のプレイヤーも同じワールドに入れます。統合版の人は Java 版のアカウントが要りません（Xbox / Microsoft アカウントで入ります）。
 
