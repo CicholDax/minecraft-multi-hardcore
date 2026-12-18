@@ -52,17 +52,21 @@ public final class DeathClipRenderer implements ClientModInitializer {
     // 上空で一瞬止まってから、そのまま拠点を通り抜けて地下へ潜り、拠点を見上げながら奈落まで落ちる（1 カット）
     private static final double FLIGHT_START_RADIUS = 3.0;
     private static final double FLIGHT_TOP_RADIUS = 36.0;
-    // 潜るときは、この半径まで寄ってから地下へ入る（真上・真下を向くと向きが決まらないので 0 にはしない）
-    private static final double FLIGHT_DIVE_RADIUS = 12.0;
+    // 潜るときは、この半径まで寄ってから地下へ入る（真上・真下を向くと向きが決まらないので 0 にはしない。
+    // 小さいほど、地面を抜けるときに見下ろし→見上げの切り替わりが急になる）
+    private static final double FLIGHT_DIVE_RADIUS = 18.0;
     private static final double FLIGHT_START_HEIGHT = 2.0;
     private static final double FLIGHT_TOP_HEIGHT = 75.0;
+    // オーバーワールドの底の高さ。リス地点は必ずオーバーワールドにある
+    // （ネザーで死ぬと、この時点で開いているのはネザーなので、そのワールドの底を使うと途中で止まってしまう）
+    private static final double OVERWORLD_BOTTOM = -64.0;
     // ワールドの底（岩盤）よりこれだけ下の奈落まで潜る
     private static final double FLIGHT_BELOW_BOTTOM = 12.0;
     // 全体で回る量（周）
     private static final double FLIGHT_TURNS = 1.75;
     // 昇る区間・上空で止まる区間の終わり（全体を 0〜1 として）
-    private static final double FLIGHT_UP_END = 0.42;
-    private static final double FLIGHT_TOP_END = 0.50;
+    private static final double FLIGHT_UP_END = 0.38;
+    private static final double FLIGHT_TOP_END = 0.44;
     // キーフレームを置く間隔（ティック）。間は Flashback がなめらかにつなぐ
     private static final int KEYFRAME_STEP = 4;
     // 死んですぐ抜けた人の録画は GAME OVER がほとんど映らずに終わる。死亡後の映像がこのティック数より短ければ、
@@ -82,6 +86,13 @@ public final class DeathClipRenderer implements ClientModInitializer {
     private static volatile UUID target;
     // true のあいだは観戦をやめさせる（昇天カットではカメラのキーフレームで動かすため）
     private static volatile boolean releaseCamera;
+    // ジョブを渡されて動いているか
+    private static volatile boolean active;
+
+    // ジョブを渡されて動いているか（BedrockFloorMixin が使う）
+    public static boolean active() {
+        return active;
+    }
 
     public static UUID target() {
         return target;
@@ -105,6 +116,7 @@ public final class DeathClipRenderer implements ClientModInitializer {
             return;
         }
         startedAt = System.currentTimeMillis();
+        active = true;
         target = job.target;
         LOGGER.info("Rendering {} ticks {}-{} of {} to {}", job.target, job.startTick, job.endTick, job.replay, job.output);
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
@@ -270,13 +282,11 @@ public final class DeathClipRenderer implements ClientModInitializer {
         double z = ascent.z + 0.5;
         double y = ascent.y;
 
-        double bottom = minecraft.level != null ? minecraft.level.getMinY() : -64;
-
         KeyframeTrack camera = new KeyframeTrack(CameraKeyframeType.INSTANCE);
         CameraKeyframe first = null;
         for (int tick = start; ; tick = Math.min(end, tick + KEYFRAME_STEP)) {
             double u = (tick - start) / (double) (end - start);
-            CameraKeyframe keyframe = flight(x, y, z, bottom, u);
+            CameraKeyframe keyframe = flight(x, y, z, u);
             if (first == null) {
                 first = keyframe;
             }
@@ -306,6 +316,9 @@ public final class DeathClipRenderer implements ClientModInitializer {
         // 観戦をやめさせる（ReplayServerSpectateMixin が見る）
         target = null;
         releaseCamera = true;
+        // 地下や奈落からでも、スペクテイターのように洞窟や拠点が透けて見えるようにする
+        // （切らないと、カメラが地面の中や世界の外にあるとき、隠れていると判断された部分が描かれない）
+        minecraft.smartCull = false;
 
         Path file = cutFile(name);
         ExportSettings settings = new ExportSettings("deathclip-" + name, editorState.copy(),
@@ -420,7 +433,7 @@ public final class DeathClipRenderer implements ClientModInitializer {
 
     // 昇天→潜行カットのカメラ：u（0〜1）の位置と向き。リス地点 (x, y, z) の少し上をずっと向くので、
     // 上空では見下ろし、地面を抜けると自然に見上げる向きに変わる
-    private static CameraKeyframe flight(double x, double y, double z, double bottom, double u) {
+    private static CameraKeyframe flight(double x, double y, double z, double u) {
         double r;
         double h;
         if (u <= FLIGHT_UP_END) {
@@ -433,12 +446,12 @@ public final class DeathClipRenderer implements ClientModInitializer {
             r = FLIGHT_TOP_RADIUS;
             h = FLIGHT_TOP_HEIGHT;
         } else {
-            // 寄りながら落ち始め、地下を勢いよく抜けて、奈落でゆっくり止まる
+            // 寄りながら落ち始め、地下を抜けて、奈落でゆっくり止まる（地下が見て取れるよう、速くしすぎない）
             double w = (u - FLIGHT_TOP_END) / (1.0 - FLIGHT_TOP_END);
-            double e = w < 0.5 ? 4 * w * w * w : 1 - Math.pow(-2 * w + 2, 3) / 2;
+            double e = smooth(w);
             double close = smooth(Math.min(1.0, w / 0.5));
             r = FLIGHT_TOP_RADIUS + (FLIGHT_DIVE_RADIUS - FLIGHT_TOP_RADIUS) * close;
-            h = FLIGHT_TOP_HEIGHT + (bottom - FLIGHT_BELOW_BOTTOM - y - FLIGHT_TOP_HEIGHT) * e;
+            h = FLIGHT_TOP_HEIGHT + (OVERWORLD_BOTTOM - FLIGHT_BELOW_BOTTOM - y - FLIGHT_TOP_HEIGHT) * e;
         }
         // 回転は全体で一続き（止まって見えないよう、一定の速さを混ぜる）
         double angle = Math.toRadians(360.0 * FLIGHT_TURNS * (0.35 * u + 0.65 * smooth(u)));
