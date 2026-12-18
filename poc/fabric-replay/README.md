@@ -5,7 +5,7 @@
 ## 準備
 
 - Java 25 以降（本番と同じ Temurin 25 で可）
-- クライアント: 公式ランチャーでバニラ 26.4 を一度起動してから、次を実行する（Fabric Loader 26.4 のプロファイルを作り、Fabric API と [Flashback](https://modrinth.com/mod/flashback) を `mods` に入れる）
+- クライアント: 公式ランチャーでバニラ 26.3 を一度起動してから、次を実行する（Fabric Loader 26.3 のプロファイルを作り、Fabric API と [Flashback](https://modrinth.com/mod/flashback) を `mods` に入れる）
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File poc\fabric-replay\client-setup.ps1
@@ -18,7 +18,7 @@ powershell -ExecutionPolicy Bypass -File poc\fabric-replay\setup.ps1
 poc\fabric-replay\server\start.bat
 ```
 
-Fabric サーバーと Fabric API / Fabric Language Kotlin / ServerReplay の 26.4 対応の最新版を取ってきて（SHA-512 を確認）、ポート 25567 で起動します。ServerReplay はログインした全員を Flashback 形式で自動記録します（`server-replay-config.json`）。`server/` は Git に入りません。
+Fabric サーバーと Fabric API / Fabric Language Kotlin / ServerReplay の 26.3 対応の最新版を取ってきて（SHA-512 を確認）、ポート 25567 で起動します。ServerReplay はログインした全員を Flashback 形式で自動記録します（`server-replay-config.json`）。`server/` は Git に入りません。
 
 ## 試すこと
 

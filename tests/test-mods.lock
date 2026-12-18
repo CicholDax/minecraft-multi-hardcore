@@ -1,4 +1,3 @@
 # テスト用サーバーにだけ入れる MOD（ボットを古いプロトコルでつなぐため）。書式は ../mods.lock と同じ
-mods/ViaFabric-0.4.22+197-26.x.jar 3a5dd20760d68b41ca52303a00a113ffb0cf78ecb149b85c49a0bdd04e495a05d41d4db48f428980096f7aed94967e9c13abb2a7dd3748e0474f759791577cd1 https://cdn.modrinth.com/data/YlKdE5VK/versions/qKZHtXMR/ViaFabric-0.4.22%2B197-26.x.jar
-mods/ViaVersion-5.12.4-SNAPSHOT.jar 8a15552f0ff3880185d4532aadac9e165029be71cf3709417aaeed313e89dccd784407dd627657855c9e76b91080d45b1e4f02a075a877f33904fd5ffea16490 https://cdn.modrinth.com/data/P1OZGk5p/versions/aXGoTiCg/ViaVersion-5.12.4-SNAPSHOT.jar
-mods/ViaBackwards-5.12.4-SNAPSHOT.jar dba5bcc42527f3dce6e227a7c6ebfa9d7e8e032b69fa6198cb52a6ad575b380d3c1a673fb564db5d2d9e26aedfe24a1bd1ecfb648747f4cda04c0db44a3ef8d4 https://cdn.modrinth.com/data/NpvuJQoq/versions/Bn4NW9KW/ViaBackwards-5.12.4-SNAPSHOT.jar
+# ViaFabric と ViaVersion は ../mods.lock で本番にも入っている（新しいクライアント用）。ここでは古いクライアント用の ViaBackwards だけ足す（ViaVersion と同じ版にそろえる）
+mods/ViaBackwards-5.13.2.jar 6ac2e023ece0e9b2d4a5400fe2ca48a899a5049b5a446e2bdcc0b4e3b9d5f7167b47e546f5ca755e54dbb3ae1265ecf85f75350c5da915bd7ff38fde3749c33b https://cdn.modrinth.com/data/NpvuJQoq/versions/nNseUa6j/ViaBackwards-5.13.2.jar
