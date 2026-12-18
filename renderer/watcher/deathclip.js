@@ -28,8 +28,8 @@ const GAME_DIR = path.join(HOME, 'game');
 // 書き出しの設定：死ぬ 30 秒前から 5 秒後まで、1280x720 30fps
 const BEFORE_SECONDS = 30;
 const AFTER_SECONDS = 5;
-// 続けて付ける昇天カット（リス地点から真下を見下ろしながら上空へ昇る）の長さ
-const ASCENT_SECONDS = 8;
+// 続けて付ける昇天→潜行カット（リス地点のまわりを回りながら上空へ昇り、そのまま地下を抜けて奈落まで潜る）の長さ
+const ASCENT_SECONDS = 16;
 // Discord（ブーストなし）に添付できる大きさ。少し余裕を持たせる
 const MAX_BYTES = 9.5 * 1024 * 1024;
 // 音声（AAC）の分としてビットレートから引く量
