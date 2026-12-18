@@ -5,7 +5,8 @@
 //
 // 使い方: node deathclip.js            常駐（5 分ごと）
 //         node deathclip.js --once     1 回だけ確認して終わる
-//         node deathclip.js --render <録画.zip> <プレイヤーUUID> <死亡までの秒数> [出力.mp4]   投稿せずに書き出しだけ試す
+//         node deathclip.js --render <録画.zip> <プレイヤーUUID> <死亡までの秒数> [出力.mp4] [--ascent x,y,z,秒]
+//             投稿せずに書き出しだけ試す（--ascent: リス地点 x,y,z と、録画の何秒目の町を映すかを指定して昇天カットも付ける）
 //         node deathclip.js --test-post <動画.mp4>   テストとしてウェブフックに投稿する
 'use strict';
 const fs = require('fs');
@@ -27,6 +28,8 @@ const GAME_DIR = path.join(HOME, 'game');
 // 書き出しの設定：死ぬ 30 秒前から 5 秒後まで、1280x720 30fps
 const BEFORE_SECONDS = 30;
 const AFTER_SECONDS = 5;
+// 続けて付ける昇天カット（リス地点から真下を見下ろしながら上空へ昇る）の長さ
+const ASCENT_SECONDS = 8;
 // Discord（ブーストなし）に添付できる大きさ。少し余裕を持たせる
 const MAX_BYTES = 9.5 * 1024 * 1024;
 // 音声（AAC）の分としてビットレートから引く量
@@ -209,7 +212,7 @@ function prepareGameDir(config) {
 }
 
 // 1 本書き出す。結果（{ok, output, bytes} または {ok:false, error}）を返す
-async function render(config, { replay, target, deathSeconds, output, bitrate }) {
+async function render(config, { replay, target, deathSeconds, output, bitrate, ascent }) {
   prepareGameDir(config);
   const deathTick = Math.round(deathSeconds * 20);
   const job = {
@@ -217,12 +220,19 @@ async function render(config, { replay, target, deathSeconds, output, bitrate })
     startTick: Math.max(0, deathTick - BEFORE_SECONDS * 20), endTick: deathTick + AFTER_SECONDS * 20,
     width: 1280, height: 720, fps: 30, bitrate, audio: true,
   };
+  if (ascent) {
+    // リス地点の近くにいた時刻が、カットの真ん中に来るようにする
+    job.ascent = {
+      startTick: Math.max(0, Math.round(ascent.seconds * 20) - (ASCENT_SECONDS * 20) / 2), ticks: ASCENT_SECONDS * 20,
+      x: ascent.x, y: ascent.y, z: ascent.z,
+    };
+  }
   const jobFile = output + '.job.json';
   fs.mkdirSync(path.dirname(output), { recursive: true });
   fs.rmSync(job.result, { force: true });
   fs.writeFileSync(jobFile, JSON.stringify(job, null, 2));
   const { java, args } = buildLaunch(config, jobFile);
-  log(`Rendering ${path.basename(replay)} ticks ${job.startTick}-${job.endTick} at ${Math.round(bitrate / 1000)} kbps`);
+  log(`Rendering ${path.basename(replay)} ticks ${job.startTick}-${job.endTick}${job.ascent ? ` + ascent at ${job.ascent.x},${job.ascent.y},${job.ascent.z} tick ${job.ascent.startTick}` : ''} at ${Math.round(bitrate / 1000)} kbps`);
   const gameLog = fs.openSync(path.join(WORK_DIR, 'minecraft-last.log'), 'w');
   const p = spawn(java, args, { cwd: GAME_DIR, stdio: ['ignore', gameLog, gameLog], windowsHide: false });
   const code = await new Promise(resolve => {
@@ -238,6 +248,13 @@ async function render(config, { replay, target, deathSeconds, output, bitrate })
 // 動画の長さとサイズ上限から、収まるビットレートを決める
 function bitrateFor(seconds, maxBytes) {
   return Math.max(400000, Math.min(4000000, Math.floor((maxBytes * 8 * 0.92) / seconds - AUDIO_BITS)));
+}
+
+// 昇天カットの材料（サーバーが書いたリス地点と、録画の中でリス地点の近くにいた時刻）。なければ付けない
+function ascentFor(entry) {
+  const r = entry.respawn;
+  if (!r || !Number.isFinite(entry.secondsFromStartToRespawnVisit)) return null;
+  return { x: r.x, y: r.y, z: r.z, seconds: entry.secondsFromStartToRespawnVisit };
 }
 
 // ---------- 投稿文 ----------
@@ -347,14 +364,15 @@ async function checkOnce() {
         await remoteDownload(config, `${config.remoteRecordings}/${entry.file}`, local);
       }
       const video = local.replace(/\.zip$/, '.mp4');
-      const seconds = Math.min(BEFORE_SECONDS, entry.secondsFromStartToDeath) + AFTER_SECONDS;
+      const ascent = ascentFor(entry);
+      const seconds = Math.min(BEFORE_SECONDS, entry.secondsFromStartToDeath) + AFTER_SECONDS + (ascent ? ASCENT_SECONDS : 0);
       let bitrate = bitrateFor(seconds, MAX_BYTES);
-      let result = await render(config, { replay: local, target: entry.uuid, deathSeconds: entry.secondsFromStartToDeath, output: video, bitrate });
+      let result = await render(config, { replay: local, target: entry.uuid, deathSeconds: entry.secondsFromStartToDeath, output: video, bitrate, ascent });
       // 上限を超えたら、ビットレートを下げてもう一度
       if (result.ok && result.bytes > MAX_BYTES) {
         bitrate = Math.floor(bitrate * (MAX_BYTES / result.bytes) * 0.85);
         log(`Video is ${result.bytes} bytes: rendering again at a lower bitrate`);
-        result = await render(config, { replay: local, target: entry.uuid, deathSeconds: entry.secondsFromStartToDeath, output: video, bitrate });
+        result = await render(config, { replay: local, target: entry.uuid, deathSeconds: entry.secondsFromStartToDeath, output: video, bitrate, ascent });
       }
       if (!result.ok) throw new Error(result.error);
       if (result.bytes > MAX_BYTES) throw new Error(`video is still too large (${result.bytes} bytes)`);
@@ -395,10 +413,16 @@ async function main() {
   const [mode, ...rest] = process.argv.slice(2);
   fs.mkdirSync(WORK_DIR, { recursive: true });
   if (mode === '--render') {
+    const ai = rest.indexOf('--ascent');
+    let ascent = null;
+    if (ai >= 0) {
+      const [x, y, z, sec] = rest.splice(ai, 2)[1].split(',').map(Number);
+      ascent = { x, y, z, seconds: sec };
+    }
     const [replay, target, deathSeconds, output] = rest;
     const out = path.resolve(output || replay.replace(/\.zip$/, '') + '.mp4');
-    const seconds = Math.min(BEFORE_SECONDS, Number(deathSeconds)) + AFTER_SECONDS;
-    const result = await render(loadConfig(), { replay: path.resolve(replay), target, deathSeconds: Number(deathSeconds), output: out, bitrate: bitrateFor(seconds, MAX_BYTES) });
+    const seconds = Math.min(BEFORE_SECONDS, Number(deathSeconds)) + AFTER_SECONDS + (ascent ? ASCENT_SECONDS : 0);
+    const result = await render(loadConfig(), { replay: path.resolve(replay), target, deathSeconds: Number(deathSeconds), output: out, bitrate: bitrateFor(seconds, MAX_BYTES), ascent });
     console.log(JSON.stringify(result));
     process.exit(result.ok ? 0 : 1);
   }

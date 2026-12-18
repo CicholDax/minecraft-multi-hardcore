@@ -9,32 +9,46 @@ import com.moulberry.flashback.combo_options.VideoCodec;
 import com.moulberry.flashback.combo_options.VideoContainer;
 import com.moulberry.flashback.exporting.ExportJob;
 import com.moulberry.flashback.exporting.ExportSettings;
+import com.moulberry.flashback.keyframe.impl.CameraKeyframe;
+import com.moulberry.flashback.keyframe.interpolation.InterpolationType;
+import com.moulberry.flashback.keyframe.types.CameraKeyframeType;
 import com.moulberry.flashback.playback.ReplayServer;
 import com.moulberry.flashback.state.EditorScene;
 import com.moulberry.flashback.state.EditorState;
 import com.moulberry.flashback.state.EditorStateManager;
+import com.moulberry.flashback.state.KeyframeTrack;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import java.util.UUID;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.phys.Vec3;
+import org.bytedeco.ffmpeg.avcodec.AVPacket;
+import org.bytedeco.javacv.FFmpegFrameGrabber;
+import org.bytedeco.javacv.FFmpegFrameRecorder;
+import org.joml.Vector3d;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 // 常駐プログラム（watcher）が -Ddeathclip.job=<ジョブの JSON> を付けて起動したときだけ動く。
 // リプレイを開き、死んだプレイヤーの視点（1 人称、ホットバー付き）で動画に書き出し、結果を書いてゲームを終了する。
+// ジョブに ascent があれば、続けて「リス地点から真下を見下ろしながら上空へ昇っていく」カットも書き出し、1 本につなぐ。
 // 付けずに起動したときは何もしない。
 public final class DeathClipRenderer implements ClientModInitializer {
     private static final Logger LOGGER = LoggerFactory.getLogger("DeathClipRenderer");
     // この時間を過ぎたら諦めて終了する（ゲームが固まって残り続けないように）
     private static final long TIMEOUT_MILLIS = 20 * 60 * 1000L;
 
-    private enum Stage { WAIT_TITLE, WAIT_REPLAY, WAIT_WORLD, EXPORTING, DONE }
+    private enum Stage { WAIT_TITLE, WAIT_REPLAY, WAIT_WORLD, EXPORTING, EXPORTING_ASCENT, DONE }
+    // 昇天カット：リス地点の目の高さから、この高さ（ブロック）まで昇る。真下を向いたまま、この角度だけゆっくり回る
+    private static final double ASCENT_START_HEIGHT = 1.8;
+    private static final double ASCENT_END_HEIGHT = 90.0;
+    private static final float ASCENT_TURN_DEGREES = 120.0f;
 
     private Job job;
     private Path jobFile;
@@ -43,9 +57,15 @@ public final class DeathClipRenderer implements ClientModInitializer {
     private long startedAt;
     // 視点を付ける相手（ジョブなしで起動したときは null。ReplayServerSpectateMixin が使う）
     private static volatile UUID target;
+    // true のあいだは観戦をやめさせる（昇天カットではカメラのキーフレームで動かすため）
+    private static volatile boolean releaseCamera;
 
     public static UUID target() {
         return target;
+    }
+
+    public static boolean releaseCamera() {
+        return releaseCamera;
     }
 
     @Override
@@ -82,6 +102,7 @@ public final class DeathClipRenderer implements ClientModInitializer {
                 case WAIT_REPLAY -> waitReplay(minecraft);
                 case WAIT_WORLD -> waitWorld(minecraft);
                 case EXPORTING -> waitExport(minecraft);
+                case EXPORTING_ASCENT -> waitAscent(minecraft);
                 default -> {
                 }
             }
@@ -147,6 +168,8 @@ public final class DeathClipRenderer implements ClientModInitializer {
 
         Files.createDirectories(job.output.toAbsolutePath().getParent());
         Files.deleteIfExists(job.output);
+        Files.deleteIfExists(firstCut());
+        Files.deleteIfExists(ascentCut());
         Vec3 position = minecraft.player.position();
         ExportSettings settings = new ExportSettings("deathclip", editorState.copy(),
                 position, minecraft.player.getYRot(), minecraft.player.getXRot(),
@@ -155,22 +178,161 @@ public final class DeathClipRenderer implements ClientModInitializer {
                 job.fps, true, false,
                 VideoContainer.MP4, VideoCodec.H264, pickEncoder(), job.bitrate, false, false, false,
                 true, job.audio ? AudioCodec.AAC : null,
-                job.output, null);
+                job.ascent != null ? firstCut() : job.output, null);
         LOGGER.info("Starting the export of ticks {}-{} (replay has {})", start, end, total);
         next(Stage.EXPORTING);
         Flashback.EXPORT_JOB = new ExportJob(settings);
     }
 
-    // 書き出しはゲームの1フレームの中で最後まで進むので、終わったら結果を書いて終了する
+    // 書き出しはゲームの1フレームの中で最後まで進むので、終わったら次へ進む
     private void waitExport(Minecraft minecraft) {
         if (Flashback.EXPORT_JOB != null) {
             return;
         }
-        if (Files.isRegularFile(job.output) && size(job.output) > 0) {
-            finish(minecraft, true, null);
-        } else {
-            finish(minecraft, false, "the export finished without writing " + job.output);
+        if (job.ascent == null) {
+            if (Files.isRegularFile(job.output) && size(job.output) > 0) {
+                finish(minecraft, true, null);
+            } else {
+                finish(minecraft, false, "the export finished without writing " + job.output);
+            }
+            return;
         }
+        if (!Files.isRegularFile(firstCut()) || size(firstCut()) == 0) {
+            finish(minecraft, false, "the export finished without writing " + firstCut());
+            return;
+        }
+        try {
+            startAscent(minecraft);
+        } catch (Throwable t) {
+            // 昇天カットが作れなくても、1 カット目だけで投稿する
+            LOGGER.error("Could not start the ascent cut; posting the first cut only", t);
+            useFirstCutOnly(minecraft);
+        }
+    }
+
+    // 昇天カット：リス地点の近くにいた頃のリプレイで、真下を向いたカメラをリス地点から上空へ昇らせる
+    private void startAscent(Minecraft minecraft) {
+        ReplayServer server = Flashback.getReplayServer();
+        int total = server.getTotalReplayTicks();
+        Ascent ascent = job.ascent;
+        int start = Math.max(0, Math.min(ascent.startTick, total - ascent.ticks));
+        int end = Math.min(total, start + ascent.ticks);
+        if (end - start < 20) {
+            throw new IllegalStateException("the replay is too short for the ascent cut");
+        }
+        double x = ascent.x + 0.5;
+        double z = ascent.z + 0.5;
+        double y = ascent.y;
+
+        EditorState editorState = EditorStateManager.getCurrent();
+        long stamp = editorState.acquireWrite();
+        try {
+            EditorScene scene = editorState.getCurrentScene(stamp);
+            scene.keyframeTracks.clear();
+            KeyframeTrack camera = new KeyframeTrack(CameraKeyframeType.INSTANCE);
+            // 最初はゆっくり、だんだん速く昇る
+            camera.keyframesByTick.put(start, new CameraKeyframe(new Vector3d(x, y + ASCENT_START_HEIGHT, z),
+                    0.0f, 90.0f, 0.0f, InterpolationType.EASE_IN));
+            camera.keyframesByTick.put(end, new CameraKeyframe(new Vector3d(x, y + ASCENT_END_HEIGHT, z),
+                    ASCENT_TURN_DEGREES, 90.0f, 0.0f, InterpolationType.EASE_IN));
+            scene.keyframeTracks.add(camera);
+            // 死んだ本人は映さない（過去の町に本人が歩いていると変なので）
+            editorState.hideDuringExport.add(job.target);
+            // 音はカメラの位置で聞く
+            editorState.audioSourceEntity = null;
+            editorState.replayVisuals.showTitleText = false;
+            editorState.replayVisuals.showActionBar = false;
+        } finally {
+            editorState.release(stamp);
+        }
+        editorState.markDirty();
+
+        // 観戦をやめさせる（ReplayServerSpectateMixin が見る）
+        target = null;
+        releaseCamera = true;
+
+        ExportSettings settings = new ExportSettings("deathclip-ascent", editorState.copy(),
+                new Vec3(x, y + ASCENT_START_HEIGHT, z), 0.0f, 90.0f,
+                job.width, job.height, start, end,
+                ExportProjection.PERSPECTIVE, 1.0f,
+                job.fps, true, false,
+                // ホットバーなどの画面表示は出さない（noGui）
+                VideoContainer.MP4, VideoCodec.H264, pickEncoder(), job.bitrate, false, false, true,
+                true, job.audio ? AudioCodec.AAC : null,
+                ascentCut(), null);
+        LOGGER.info("Starting the ascent cut at {} {} {}, ticks {}-{}", ascent.x, ascent.y, ascent.z, start, end);
+        next(Stage.EXPORTING_ASCENT);
+        Flashback.EXPORT_JOB = new ExportJob(settings);
+    }
+
+    private void waitAscent(Minecraft minecraft) {
+        if (Flashback.EXPORT_JOB != null) {
+            return;
+        }
+        if (!Files.isRegularFile(ascentCut()) || size(ascentCut()) == 0) {
+            LOGGER.error("The ascent cut was not written; posting the first cut only");
+            useFirstCutOnly(minecraft);
+            return;
+        }
+        try {
+            concat(firstCut(), ascentCut(), job.output);
+            Files.deleteIfExists(firstCut());
+            Files.deleteIfExists(ascentCut());
+            finish(minecraft, true, null);
+        } catch (Throwable t) {
+            LOGGER.error("Could not join the two cuts; posting the first cut only", t);
+            useFirstCutOnly(minecraft);
+        }
+    }
+
+    private void useFirstCutOnly(Minecraft minecraft) {
+        try {
+            Files.move(firstCut(), job.output, StandardCopyOption.REPLACE_EXISTING);
+            Files.deleteIfExists(ascentCut());
+            finish(minecraft, true, null);
+        } catch (IOException e) {
+            finish(minecraft, false, "could not move " + firstCut() + ": " + e);
+        }
+    }
+
+    // 同じ設定で書き出した 2 本を、再エンコードせずにつなぐ（ffmpeg の concat と同じ）
+    private static void concat(Path first, Path second, Path output) throws Exception {
+        Path list = output.resolveSibling(output.getFileName() + ".concat.txt");
+        Files.writeString(list, "file '" + escape(first) + "'\nfile '" + escape(second) + "'\n", StandardCharsets.UTF_8);
+        Files.deleteIfExists(output);
+        try (FFmpegFrameGrabber grabber = new FFmpegFrameGrabber(list.toFile())) {
+            grabber.setFormat("concat");
+            grabber.setOption("safe", "0");
+            grabber.start();
+            try (FFmpegFrameRecorder recorder = new FFmpegFrameRecorder(output.toFile(),
+                    grabber.getImageWidth(), grabber.getImageHeight(), grabber.getAudioChannels())) {
+                recorder.setFormat("mp4");
+                recorder.start(grabber.getFormatContext());
+                AVPacket packet;
+                while ((packet = grabber.grabPacket()) != null) {
+                    recorder.recordPacket(packet);
+                }
+                recorder.stop();
+            }
+            grabber.stop();
+        } finally {
+            Files.deleteIfExists(list);
+        }
+        if (!Files.isRegularFile(output) || size(output) == 0) {
+            throw new IOException("joining wrote nothing to " + output);
+        }
+    }
+
+    private static String escape(Path file) {
+        return file.toAbsolutePath().toString().replace('\\', '/').replace("'", "'\\''");
+    }
+
+    private Path firstCut() {
+        return job.output.resolveSibling(job.output.getFileName() + ".cut1.mp4");
+    }
+
+    private Path ascentCut() {
+        return job.output.resolveSibling(job.output.getFileName() + ".cut2.mp4");
     }
 
     // H.264 のソフトウェアエンコーダーがあればそれを使う（ビットレートどおりの大きさになりやすい）
@@ -215,8 +377,20 @@ public final class DeathClipRenderer implements ClientModInitializer {
     }
 
     // watcher が書くジョブ
+    // 昇天カット：リプレイの startTick から ticks の間、リス地点 (x, y, z) から昇る
+    private record Ascent(int startTick, int ticks, int x, int y, int z) {
+        static Ascent read(JsonObject json) {
+            if (json == null) {
+                return null;
+            }
+            return new Ascent(json.get("startTick").getAsInt(),
+                    json.has("ticks") ? json.get("ticks").getAsInt() : 160,
+                    json.get("x").getAsInt(), json.get("y").getAsInt(), json.get("z").getAsInt());
+        }
+    }
+
     private record Job(Path replay, Path output, Path result, UUID target, int startTick, int endTick,
-                       int width, int height, double fps, int bitrate, boolean audio) {
+                       int width, int height, double fps, int bitrate, boolean audio, Ascent ascent) {
         static Job read(Path file) throws IOException {
             JsonObject json = new Gson().fromJson(Files.readString(file, StandardCharsets.UTF_8), JsonObject.class);
             return new Job(Path.of(json.get("replay").getAsString()),
@@ -229,7 +403,8 @@ public final class DeathClipRenderer implements ClientModInitializer {
                     json.has("height") ? json.get("height").getAsInt() : 720,
                     json.has("fps") ? json.get("fps").getAsDouble() : 30.0,
                     json.has("bitrate") ? json.get("bitrate").getAsInt() : 1_800_000,
-                    !json.has("audio") || json.get("audio").getAsBoolean());
+                    !json.has("audio") || json.get("audio").getAsBoolean(),
+                    json.has("ascent") && json.get("ascent").isJsonObject() ? Ascent.read(json.getAsJsonObject("ascent")) : null);
         }
     }
 }

@@ -37,6 +37,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.storage.LevelData;
 import org.slf4j.Logger;
 
 // 死亡リプレイ。ServerReplay がログイン中の全員を自動で記録しているので、
@@ -54,6 +55,8 @@ final class DeathReplay {
     private static final Duration SAVE_TIMEOUT = Duration.ofMinutes(2);
     // ServerReplay のファイル名（記録の開始時刻）
     private static final DateTimeFormatter RECORDING_NAME = DateTimeFormatter.ofPattern("yyyy-MM-dd--HH-mm-ss");
+    // リス地点からこの距離（水平）にいたら「リス地点の近くにいた」とみなす。動画の昇天カットはこの時刻の町を映す
+    private static final double NEAR_RESPAWN_BLOCKS = 32.0;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
     private final MultiHardcoreMod mod;
@@ -66,6 +69,8 @@ final class DeathReplay {
     private final Path clipsFile;
     private final boolean available;
     private final Map<UUID, Instant> joinTimes = new ConcurrentHashMap<>();
+    // 最後にリス地点の近くにいた時刻
+    private final Map<UUID, Instant> nearRespawnTimes = new ConcurrentHashMap<>();
     // 保存中の死亡の数（/nextworld はこれが 0 になるまで待つ）
     private final AtomicInteger busy = new AtomicInteger();
     private Method getRecorders;
@@ -97,7 +102,37 @@ final class DeathReplay {
         } catch (ReflectiveOperationException | LinkageError e) {
             logger.warn("ServerReplay API not found, falling back to the replay command: {}", e.toString());
         }
+        mod.scheduler().repeat(this::trackRespawnVisits, 20L, 20L);
         mod.scheduler().async(this::prune);
+    }
+
+    // 1 秒ごと: リス地点の近くにいる人の時刻を覚える
+    private void trackRespawnVisits() {
+        Instant now = Instant.now();
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            LevelData.RespawnData spot = respawnSpot(player);
+            if (spot == null || !player.level().dimension().equals(spot.dimension())) {
+                continue;
+            }
+            double dx = player.getX() - (spot.pos().getX() + 0.5);
+            double dz = player.getZ() - (spot.pos().getZ() + 0.5);
+            if (dx * dx + dz * dz <= NEAR_RESPAWN_BLOCKS * NEAR_RESPAWN_BLOCKS) {
+                nearRespawnTimes.put(player.getUUID(), now);
+            }
+        }
+    }
+
+    // ベッドやリスポーンアンカーで決めたリス地点。なければワールドの初期スポーン
+    private LevelData.RespawnData respawnSpot(ServerPlayer player) {
+        try {
+            ServerPlayer.RespawnConfig config = player.getRespawnConfig();
+            if (config != null && config.respawnData() != null) {
+                return config.respawnData();
+            }
+            return server.overworld().getRespawnData();
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     boolean isBusy() {
@@ -127,11 +162,14 @@ final class DeathReplay {
         busy.incrementAndGet();
         logger.info("{} died; saving replays of {} in {} seconds", deadName, targets.values(), STOP_DELAY_TICKS / 20);
         int worldNumber = mod.deathInfo() != null ? mod.deathInfo().nextWorldNumber() - 1 : 0;
-        mod.scheduler().later(() -> stopAndCollect(new Death(deadName, dead.getUUID(), cause, deathTime, worldNumber), targets),
-                STOP_DELAY_TICKS);
+        LevelData.RespawnData respawn = respawnSpot(dead);
+        Instant nearRespawn = nearRespawnTimes.get(dead.getUUID());
+        Death death = new Death(deadName, dead.getUUID(), cause, deathTime, worldNumber, respawn, nearRespawn);
+        mod.scheduler().later(() -> stopAndCollect(death, targets), STOP_DELAY_TICKS);
     }
 
-    private record Death(String player, UUID uuid, String cause, Instant time, int worldNumber) {
+    private record Death(String player, UUID uuid, String cause, Instant time, int worldNumber,
+                         LevelData.RespawnData respawn, Instant nearRespawn) {
     }
 
     // サーバースレッド: 記録を止める。ファイルを探して移すのは別スレッド
@@ -272,6 +310,18 @@ final class DeathReplay {
         if (start != null) {
             entry.addProperty("recordingStart", start.atZone(ZoneId.systemDefault()).toOffsetDateTime().toString());
             entry.addProperty("secondsFromStartToDeath", Math.max(0, Duration.between(start, death.time()).toSeconds()));
+        }
+        // 死んだ本人の録画には、リス地点と、この録画の中でリス地点の近くにいた最後の時刻を書く（動画の昇天カット用）
+        if (recordedPlayer.equals(death.player()) && death.respawn() != null) {
+            JsonObject respawn = new JsonObject();
+            respawn.addProperty("dimension", death.respawn().dimension().identifier().toString());
+            respawn.addProperty("x", death.respawn().pos().getX());
+            respawn.addProperty("y", death.respawn().pos().getY());
+            respawn.addProperty("z", death.respawn().pos().getZ());
+            entry.add("respawn", respawn);
+            if (start != null && death.nearRespawn() != null && !death.nearRespawn().isBefore(start)) {
+                entry.addProperty("secondsFromStartToRespawnVisit", Duration.between(start, death.nearRespawn()).toSeconds());
+            }
         }
         entry.addProperty("bytes", Files.size(target));
         return entry;
