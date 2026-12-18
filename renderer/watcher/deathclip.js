@@ -29,7 +29,10 @@ const GAME_DIR = path.join(HOME, 'game');
 const BEFORE_SECONDS = 30;
 const AFTER_SECONDS = 5;
 // 続けて付ける昇天→潜行カット（リス地点のまわりを回りながら上空へ昇り、そのまま地下を抜けて奈落まで潜る）の長さ
-const ASCENT_SECONDS = 16;
+const ASCENT_SECONDS = 14;
+// 書き出すときの描画距離（チャンク）。録画に入っている地形はサーバーの view-distance（10）の範囲だけなので、
+// 横には広がらないが、上下の見える距離（霧の位置）が伸びる
+const RENDER_DISTANCE = 16;
 // Discord（ブーストなし）に添付できる大きさ。少し余裕を持たせる
 const MAX_BYTES = 9.5 * 1024 * 1024;
 // 音声（AAC）の分としてビットレートから引く量
@@ -204,8 +207,13 @@ function prepareGameDir(config) {
   if (!fs.existsSync(options)) {
     // 最初の案内画面を出さない・音楽なし・フォーカスが外れても止めない
     fs.writeFileSync(options, ['onboardAccessibility:false', 'pauseOnLostFocus:false', 'soundCategory_music:0.0',
-      'renderDistance:12', 'simulationDistance:12', 'fullscreen:false', 'tutorialStep:none', 'joinedFirstServer:true',
+      `renderDistance:${RENDER_DISTANCE}`, 'simulationDistance:12', 'fullscreen:false', 'tutorialStep:none', 'joinedFirstServer:true',
       'skipMultiplayerWarning:true', 'lang:ja_jp'].join('\n') + '\n');
+  } else {
+    // 描画距離は毎回そろえる（昇天→潜行カットの高さ・深さはこれで決まる）
+    const text = fs.readFileSync(options, 'utf8');
+    const fixed = /^renderDistance:/m.test(text) ? text.replace(/^renderDistance:.*$/m, `renderDistance:${RENDER_DISTANCE}`) : text + `renderDistance:${RENDER_DISTANCE}\n`;
+    if (fixed !== text) fs.writeFileSync(options, fixed);
   }
   if (!fs.readdirSync(mods).some(f => /^deathclip-renderer/.test(f))) throw new Error('deathclip-renderer の MOD が ' + mods + ' にありません（install.ps1 を実行してください）');
   if (!fs.readdirSync(mods).some(f => /^Flashback-/i.test(f))) throw new Error('Flashback が ' + mods + ' にありません（install.ps1 を実行してください）');

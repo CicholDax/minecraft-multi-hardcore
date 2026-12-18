@@ -51,21 +51,23 @@ public final class DeathClipRenderer implements ClientModInitializer {
     // 昇天→潜行カット：リス地点のまわりを大きく回りながら斜め上から見下ろして上空へ昇り、
     // 上空で一瞬止まってから、そのまま拠点を通り抜けて地下へ潜り、拠点を見上げながら奈落まで落ちる（1 カット）
     private static final double FLIGHT_START_RADIUS = 3.0;
-    private static final double FLIGHT_TOP_RADIUS = 36.0;
+    // 上空での半径（描画距離に対する割合）
+    private static final double FLIGHT_TOP_RADIUS_RATIO = 0.2;
     // 潜るときは、この半径まで寄ってから地下へ入る（真上・真下を向くと向きが決まらないので 0 にはしない。
     // 小さいほど、地面を抜けるときに見下ろし→見上げの切り替わりが急になる）
     private static final double FLIGHT_DIVE_RADIUS = 18.0;
     private static final double FLIGHT_START_HEIGHT = 2.0;
-    private static final double FLIGHT_TOP_HEIGHT = 75.0;
+    // 上空の高さ：地表が描画距離の限界（霧）に消えかけるぐらいまで昇る（描画距離に対する割合）
+    private static final double FLIGHT_TOP_HEIGHT_RATIO = 0.95;
     // オーバーワールドの底の高さ。リス地点は必ずオーバーワールドにある
     // （ネザーで死ぬと、この時点で開いているのはネザーなので、そのワールドの底を使うと途中で止まってしまう）
     private static final double OVERWORLD_BOTTOM = -64.0;
-    // ワールドの底（岩盤）よりこれだけ下の奈落まで潜る
-    private static final double FLIGHT_BELOW_BOTTOM = 12.0;
+    // 奈落の深さ：岩盤が描画距離の限界に消えかけるぐらい、ワールドの底より下まで潜る（描画距離に対する割合）
+    private static final double FLIGHT_BELOW_BOTTOM_RATIO = 0.9;
     // 全体で回る量（周）
     private static final double FLIGHT_TURNS = 1.75;
     // 昇る区間・上空で止まる区間の終わり（全体を 0〜1 として）
-    private static final double FLIGHT_UP_END = 0.38;
+    private static final double FLIGHT_UP_END = 0.40;
     private static final double FLIGHT_TOP_END = 0.44;
     // キーフレームを置く間隔（ティック）。間は Flashback がなめらかにつなぐ
     private static final int KEYFRAME_STEP = 4;
@@ -282,11 +284,13 @@ public final class DeathClipRenderer implements ClientModInitializer {
         double z = ascent.z + 0.5;
         double y = ascent.y;
 
+        // 描画距離（ブロック）
+        double reach = minecraft.options.renderDistance().get() * 16.0;
         KeyframeTrack camera = new KeyframeTrack(CameraKeyframeType.INSTANCE);
         CameraKeyframe first = null;
         for (int tick = start; ; tick = Math.min(end, tick + KEYFRAME_STEP)) {
             double u = (tick - start) / (double) (end - start);
-            CameraKeyframe keyframe = flight(x, y, z, u);
+            CameraKeyframe keyframe = flight(x, y, z, reach, u);
             if (first == null) {
                 first = keyframe;
             }
@@ -433,25 +437,29 @@ public final class DeathClipRenderer implements ClientModInitializer {
 
     // 昇天→潜行カットのカメラ：u（0〜1）の位置と向き。リス地点 (x, y, z) の少し上をずっと向くので、
     // 上空では見下ろし、地面を抜けると自然に見上げる向きに変わる
-    private static CameraKeyframe flight(double x, double y, double z, double u) {
+    // reach は描画距離（ブロック）。高さと深さはこれに合わせる
+    private static CameraKeyframe flight(double x, double y, double z, double reach, double u) {
+        double topRadius = Math.max(36.0, reach * FLIGHT_TOP_RADIUS_RATIO);
+        double topHeight = reach * FLIGHT_TOP_HEIGHT_RATIO;
+        double depth = OVERWORLD_BOTTOM - reach * FLIGHT_BELOW_BOTTOM_RATIO - y;
         double r;
         double h;
         if (u <= FLIGHT_UP_END) {
             // ゆっくり浮き上がり、途中で速く、上空でゆっくり止まる
             double e = smooth(u / FLIGHT_UP_END);
-            r = FLIGHT_START_RADIUS + (FLIGHT_TOP_RADIUS - FLIGHT_START_RADIUS) * e;
-            h = FLIGHT_START_HEIGHT + (FLIGHT_TOP_HEIGHT - FLIGHT_START_HEIGHT) * e;
+            r = FLIGHT_START_RADIUS + (topRadius - FLIGHT_START_RADIUS) * e;
+            h = FLIGHT_START_HEIGHT + (topHeight - FLIGHT_START_HEIGHT) * e;
         } else if (u <= FLIGHT_TOP_END) {
             // 上空で町を見せる（回転だけ続く）
-            r = FLIGHT_TOP_RADIUS;
-            h = FLIGHT_TOP_HEIGHT;
+            r = topRadius;
+            h = topHeight;
         } else {
-            // 寄りながら落ち始め、地下を抜けて、奈落でゆっくり止まる（地下が見て取れるよう、速くしすぎない）
+            // 寄りながら落ち始め、地下を抜けて、奈落の底でゆっくり止まる
             double w = (u - FLIGHT_TOP_END) / (1.0 - FLIGHT_TOP_END);
             double e = smooth(w);
             double close = smooth(Math.min(1.0, w / 0.5));
-            r = FLIGHT_TOP_RADIUS + (FLIGHT_DIVE_RADIUS - FLIGHT_TOP_RADIUS) * close;
-            h = FLIGHT_TOP_HEIGHT + (OVERWORLD_BOTTOM - FLIGHT_BELOW_BOTTOM - y - FLIGHT_TOP_HEIGHT) * e;
+            r = topRadius + (FLIGHT_DIVE_RADIUS - topRadius) * close;
+            h = topHeight + (depth - topHeight) * e;
         }
         // 回転は全体で一続き（止まって見えないよう、一定の速さを混ぜる）
         double angle = Math.toRadians(360.0 * FLIGHT_TURNS * (0.35 * u + 0.65 * smooth(u)));
