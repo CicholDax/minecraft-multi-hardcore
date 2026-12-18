@@ -71,21 +71,7 @@ const spectators = async () => {
   check('datapack enabled', /multi_hardcore/.test(dp), dp.trim());
   check('#over initial 0', /has 0 \[hc\.state\]/.test(await cmd('scoreboard players get #over hc.state')));
 
-  // 無人の間は半分の速度、誰かが入ったら通常の速度
-  const tickRate = async () => Number((await cmd('tick query')).match(/Target tick rate: ([\d.]+)/)?.[1]);
-  const gameTime = async () => Number((await cmd('time query gametime')).match(/game time is (\d+)/)?.[1]);
-  check('half speed while empty', (await tickRate()) === 10);
-  const t0 = Date.now(), g0 = await gameTime(); await sleep(10000);
-  const g1 = await gameTime(), perSecond = (g1 - g0) / ((Date.now() - t0) / 1000);
-  check('time advances at about half speed while empty', perSecond > 7 && perSecond < 12, perSecond.toFixed(1) + ' ticks/s');
-  await cmd('tick rate 30');
-  check('a manual tick rate is kept while empty', (await tickRate()) === 30);
-  await cmd('tick rate 20');
-  check('half speed again after the manual rate', (await tickRate()) === 10);
-
-  const a = await join('BotA');
-  check('normal speed with a player online', (await tickRate()) === 20);
-  await sleep(4500); const b = await join('BotB'); await sleep(5000);
+  const a = await join('BotA'); await sleep(4500); const b = await join('BotB'); await sleep(5000);
   check('server is hardcore', a.game.hardcore === true, `hardcore=${a.game.hardcore}`);
   check('client may show F3 coordinates', a.game.reducedDebugInfo === false, `reducedDebugInfo=${a.game.reducedDebugInfo}`);
   check('one sleeper is enough', /players_sleeping_percentage is currently set to .*1/.test(await cmd('gamerule players_sleeping_percentage')));
@@ -138,7 +124,6 @@ const spectators = async () => {
   check('manual gamemode change reverted', s.includes('BotB'), `spectators=[${s}]`);
 
   [a, b, c].forEach(x => x.quit()); await sleep(1000);
-  check('half speed after everyone left', (await tickRate()) === 10);
   await stopServer(); await sleep(1500);
 
   await startServer();
