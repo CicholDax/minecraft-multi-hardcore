@@ -23,6 +23,7 @@ public final class MultiHardcoreMod implements ModInitializer {
     private static MultiHardcoreMod instance;
 
     private final Scheduler scheduler = new Scheduler(LOGGER);
+    private final EmptyServerSlowdown emptyServerSlowdown = new EmptyServerSlowdown(LOGGER);
     private MinecraftServer server;
     private Path dataDir;
     private DeathInfo deathInfo;
@@ -41,6 +42,7 @@ public final class MultiHardcoreMod implements ModInitializer {
         ServerLifecycleEvents.SERVER_STARTED.register(this::start);
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> stop());
         ServerTickEvents.END_SERVER_TICK.register(server -> scheduler.tick());
+        ServerTickEvents.END_SERVER_TICK.register(emptyServerSlowdown::tick);
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> onJoin(handler.getPlayer()));
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> onQuit(handler.getPlayer()));
         ServerMessageEvents.CHAT_MESSAGE.register((message, player, params) -> {

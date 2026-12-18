@@ -45,6 +45,8 @@ set_prop rcon.password "$(cat .rcon-password)"
 set_prop broadcast-rcon-to-ops false
 set_prop enable-query false
 set_prop management-server-enabled false
+# Keep the world running with nobody online (the mod slows it to half speed: EmptyServerSlowdown)
+set_prop pause-when-empty-seconds -1
 # Bedrock players (Geyser/Floodgate) cannot sign chat messages: with true they could join but not chat
 set_prop enforce-secure-profile false
 chmod 600 "$PROPS"
