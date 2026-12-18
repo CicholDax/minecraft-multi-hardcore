@@ -28,7 +28,9 @@ import java.util.Arrays;
 import java.util.UUID;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.fog.FogData;
 import net.minecraft.world.phys.Vec3;
 import org.bytedeco.ffmpeg.avcodec.AVPacket;
 import org.bytedeco.ffmpeg.global.avutil;
@@ -52,23 +54,33 @@ public final class DeathClipRenderer implements ClientModInitializer {
     // 上空で一瞬止まってから、そのまま拠点を通り抜けて地下へ潜り、拠点を見上げながら奈落まで落ちる（1 カット）
     private static final double FLIGHT_START_RADIUS = 3.0;
     // 上空での半径（描画距離に対する割合）
-    private static final double FLIGHT_TOP_RADIUS_RATIO = 0.2;
+    private static final double FLIGHT_TOP_RADIUS_RATIO = 0.12;
     // 潜るときは、この半径まで寄ってから地下へ入る（真上・真下を向くと向きが決まらないので 0 にはしない。
     // 小さいほど、地面を抜けるときに見下ろし→見上げの切り替わりが急になる）
     private static final double FLIGHT_DIVE_RADIUS = 18.0;
     private static final double FLIGHT_START_HEIGHT = 2.0;
     // 上空の高さ：地表が描画距離の限界（霧）に消えかけるぐらいまで昇る（描画距離に対する割合）
-    private static final double FLIGHT_TOP_HEIGHT_RATIO = 0.95;
+    private static final double FLIGHT_TOP_HEIGHT_RATIO = 0.8;
     // オーバーワールドの底の高さ。リス地点は必ずオーバーワールドにある
     // （ネザーで死ぬと、この時点で開いているのはネザーなので、そのワールドの底を使うと途中で止まってしまう）
     private static final double OVERWORLD_BOTTOM = -64.0;
     // 奈落の深さ：岩盤が描画距離の限界に消えかけるぐらい、ワールドの底より下まで潜る（描画距離に対する割合）
-    private static final double FLIGHT_BELOW_BOTTOM_RATIO = 0.9;
+    private static final double FLIGHT_BELOW_BOTTOM_RATIO = 0.92;
     // 全体で回る量（周）
     private static final double FLIGHT_TURNS = 1.75;
     // 昇る区間・上空で止まる区間の終わり（全体を 0〜1 として）
-    private static final double FLIGHT_UP_END = 0.40;
-    private static final double FLIGHT_TOP_END = 0.44;
+    private static final double FLIGHT_UP_END = 0.38;
+    private static final double FLIGHT_TOP_END = 0.41;
+    // 潜る途中、拠点を通り抜けるところ（全体を 0〜1 として）と、そのときの高さ（リス地点から）・落ちる速さ（ブロック/秒）。
+    // ここを全速で抜けると、見下ろし→見上げの切り替わりが一瞬になって目が回るので、少しゆるめてから奈落へ加速する
+    private static final double FLIGHT_CROSS = 0.62;
+    private static final double FLIGHT_CROSS_HEIGHT = -6.0;
+    private static final double FLIGHT_CROSS_SPEED = 45.0;
+    // 録画に入っている地形の、リス地点から端までのおおよその距離（サーバーの view-distance 10 = 160 ブロックより少し内側）。
+    // 昇天→潜行カットでは、四角く切れた端が見えないよう、ここが霧に消えるようにする
+    private static final double RECORDED_RADIUS = 150.0;
+    // 霧が濃くなり始める距離（消えきる距離に対する割合）
+    private static final double FOG_START_RATIO = 0.75;
     // キーフレームを置く間隔（ティック）。間は Flashback がなめらかにつなぐ
     private static final int KEYFRAME_STEP = 4;
     // 死んですぐ抜けた人の録画は GAME OVER がほとんど映らずに終わる。死亡後の映像がこのティック数より短ければ、
@@ -94,6 +106,40 @@ public final class DeathClipRenderer implements ClientModInitializer {
     // ジョブを渡されて動いているか（BedrockFloorMixin が使う）
     public static boolean active() {
         return active;
+    }
+
+    // 昇天→潜行カットの霧。カットを撮っていないあいだは null
+    private static volatile FlightFog flightFog;
+    // 昇天→潜行カットの前の雲の設定
+    private CloudStatus clouds;
+
+    // 上空から見下ろしているあいだは、太陽と月を描かない（地平線の下にあるものが、地形の端の外に見えてしまうため）
+    private static volatile boolean hideSunAndMoon;
+
+    public static boolean hideSunAndMoon() {
+        return hideSunAndMoon;
+    }
+
+    private record FlightFog(double x, double y, double z, double reach) {
+    }
+
+    // 昇天→潜行カットのあいだ、霧を「録画に入っている地形の端がちょうど消える」距離に合わせる（FogMixin が使う）。
+    // 高く昇る（深く潜る）ほど遠くまで見えるが、描画距離より先は見えないので、最後は地表（岩盤）も霧に消えていく
+    public static void adjustFog(FogData fog, Vec3 camera, float pitch) {
+        FlightFog flight = flightFog;
+        hideSunAndMoon = flight != null && pitch > 35.0f;
+        if (flight == null) {
+            return;
+        }
+        // 地形までの縦の距離（地下にいるあいだは 0）
+        double below = Math.max(0.0, OVERWORLD_BOTTOM - camera.y);
+        double vertical = Math.max(below, camera.y - flight.y);
+        double edge = Math.max(64.0, RECORDED_RADIUS - Math.hypot(camera.x - flight.x, camera.z - flight.z));
+        double end = Math.min(flight.reach, Math.hypot(Math.max(0.0, vertical), edge));
+        fog.environmentalStart = (float) (end * FOG_START_RATIO);
+        fog.environmentalEnd = (float) end;
+        // 奈落では霧が真っ黒になるので、空も同じ色にして、消えた地形の影が空に残らないようにする
+        fog.skyEnd = (float) (fog.skyEnd * Math.max(0.0, 1.0 - below / 64.0) + 0.01);
     }
 
     public static UUID target() {
@@ -290,7 +336,7 @@ public final class DeathClipRenderer implements ClientModInitializer {
         CameraKeyframe first = null;
         for (int tick = start; ; tick = Math.min(end, tick + KEYFRAME_STEP)) {
             double u = (tick - start) / (double) (end - start);
-            CameraKeyframe keyframe = flight(x, y, z, reach, u);
+            CameraKeyframe keyframe = flight(x, y, z, reach, (end - start) / 20.0, u);
             if (first == null) {
                 first = keyframe;
             }
@@ -316,6 +362,11 @@ public final class DeathClipRenderer implements ClientModInitializer {
             editorState.release(stamp);
         }
         editorState.markDirty();
+
+        // 霧をカメラに合わせて動かす（FogMixin が見る）。雲は拠点を隠すので出さない（終わったら戻す）
+        flightFog = new FlightFog(x, y, z, reach);
+        clouds = minecraft.options.cloudStatus().get();
+        minecraft.options.cloudStatus().set(CloudStatus.OFF);
 
         // 観戦をやめさせる（ReplayServerSpectateMixin が見る）
         target = null;
@@ -438,7 +489,7 @@ public final class DeathClipRenderer implements ClientModInitializer {
     // 昇天→潜行カットのカメラ：u（0〜1）の位置と向き。リス地点 (x, y, z) の少し上をずっと向くので、
     // 上空では見下ろし、地面を抜けると自然に見上げる向きに変わる
     // reach は描画距離（ブロック）。高さと深さはこれに合わせる
-    private static CameraKeyframe flight(double x, double y, double z, double reach, double u) {
+    private static CameraKeyframe flight(double x, double y, double z, double reach, double seconds, double u) {
         double topRadius = Math.max(36.0, reach * FLIGHT_TOP_RADIUS_RATIO);
         double topHeight = reach * FLIGHT_TOP_HEIGHT_RATIO;
         double depth = OVERWORLD_BOTTOM - reach * FLIGHT_BELOW_BOTTOM_RATIO - y;
@@ -454,12 +505,16 @@ public final class DeathClipRenderer implements ClientModInitializer {
             r = topRadius;
             h = topHeight;
         } else {
-            // 寄りながら落ち始め、地下を抜けて、奈落の底でゆっくり止まる
-            double w = (u - FLIGHT_TOP_END) / (1.0 - FLIGHT_TOP_END);
-            double e = smooth(w);
-            double close = smooth(Math.min(1.0, w / 0.5));
+            // 寄りながら落ち、拠点を少しゆるめの速さで抜けて、奈落へ加速し、底でゆっくり止まる
+            double close = smooth(Math.min(1.0, (u - FLIGHT_TOP_END) / (FLIGHT_CROSS - FLIGHT_TOP_END)));
             r = topRadius + (FLIGHT_DIVE_RADIUS - topRadius) * close;
-            h = topHeight + (depth - topHeight) * e;
+            if (u <= FLIGHT_CROSS) {
+                double length = FLIGHT_CROSS - FLIGHT_TOP_END;
+                h = hermite(topHeight, FLIGHT_CROSS_HEIGHT, 0.0, -FLIGHT_CROSS_SPEED * length * seconds, (u - FLIGHT_TOP_END) / length);
+            } else {
+                double length = 1.0 - FLIGHT_CROSS;
+                h = hermite(FLIGHT_CROSS_HEIGHT, depth, -FLIGHT_CROSS_SPEED * length * seconds, 0.0, (u - FLIGHT_CROSS) / length);
+            }
         }
         // 回転は全体で一続き（止まって見えないよう、一定の速さを混ぜる）
         double angle = Math.toRadians(360.0 * FLIGHT_TURNS * (0.35 * u + 0.65 * smooth(u)));
@@ -470,6 +525,13 @@ public final class DeathClipRenderer implements ClientModInitializer {
         float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
         float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
         return new CameraKeyframe(position, yaw, pitch, 0.0f, InterpolationType.SMOOTH);
+    }
+
+    // 始点・終点と、そこでの傾き（区間全体あたり）を決めてなめらかにつなぐ
+    private static double hermite(double from, double to, double fromSlope, double toSlope, double t) {
+        double t2 = t * t;
+        double t3 = t2 * t;
+        return from * (2 * t3 - 3 * t2 + 1) + fromSlope * (t3 - 2 * t2 + t) + to * (3 * t2 - 2 * t3) + toSlope * (t3 - t2);
     }
 
     private static double smooth(double t) {
@@ -487,6 +549,10 @@ public final class DeathClipRenderer implements ClientModInitializer {
 
     private void finish(Minecraft minecraft, boolean ok, String error) {
         stage = Stage.DONE;
+        flightFog = null;
+        if (clouds != null) {
+            minecraft.options.cloudStatus().set(clouds);
+        }
         JsonObject result = new JsonObject();
         result.addProperty("ok", ok);
         if (ok) {

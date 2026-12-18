@@ -32,7 +32,7 @@ const AFTER_SECONDS = 5;
 const ASCENT_SECONDS = 14;
 // 書き出すときの描画距離（チャンク）。録画に入っている地形はサーバーの view-distance（10）の範囲だけなので、
 // 横には広がらないが、上下の見える距離（霧の位置）が伸びる
-const RENDER_DISTANCE = 16;
+const RENDER_DISTANCE = 20;
 // Discord（ブーストなし）に添付できる大きさ。少し余裕を持たせる
 const MAX_BYTES = 9.5 * 1024 * 1024;
 // 音声（AAC）の分としてビットレートから引く量
