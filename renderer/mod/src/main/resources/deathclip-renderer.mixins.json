@@ -3,6 +3,6 @@
   "minVersion": "0.8",
   "package": "deathclip.mixin",
   "compatibilityLevel": "JAVA_25",
-  "client": ["BedrockFloorMixin", "FogMixin", "ReplayServerSpectateMixin", "SkyMixin"],
+  "client": ["BedrockFloorMixin", "FogMixin", "ReplayInventoryMixin", "ReplayServerSpectateMixin", "SkyMixin"],
   "injectors": { "defaultRequire": 1 }
 }
