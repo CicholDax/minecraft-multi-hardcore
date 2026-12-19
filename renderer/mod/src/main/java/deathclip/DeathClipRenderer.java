@@ -146,6 +146,11 @@ public final class DeathClipRenderer implements ClientModInitializer {
         return target;
     }
 
+    // ジョブ付きで起動しているか
+    public static boolean hasJob() {
+        return target != null || releaseCamera;
+    }
+
     public static boolean releaseCamera() {
         return releaseCamera;
     }
