@@ -24,14 +24,20 @@ sudo install -m 644 deploy/mc-backup.service /etc/systemd/system/mc-backup.servi
 sudo install -m 644 deploy/mc-backup.timer /etc/systemd/system/mc-backup.timer
 sudo systemctl daemon-reload
 
-sudo docker compose build --quiet mc
-
-NEW_IMAGE=$(sudo docker image inspect -f '{{.Id}}' multi-hardcore:latest)
-RUNNING_IMAGE=$(sudo docker inspect -f '{{.Image}}' mc 2>/dev/null || true)
-if [ "$NEW_IMAGE" = "$RUNNING_IMAGE" ]; then
-  echo "The server image did not change: no restart needed."
+# The image is made only from these files. Their Git hashes say whether its content changed
+# (the image ID itself changes on every build, even when nothing changed).
+INPUTS=$(git rev-parse HEAD:mod HEAD:docker HEAD:mods.lock HEAD:config/server-replay.json HEAD:datapack HEAD:compose.yaml \
+  | sha256sum | cut -c1-16)
+RUNNING_INPUTS=$(sudo docker inspect -f '{{ index .Config.Labels "multi-hardcore.inputs" }}' mc 2>/dev/null || true)
+if [ "$INPUTS" = "$RUNNING_INPUTS" ]; then
+  echo "The server files did not change ($INPUTS): no rebuild or restart needed."
+  # Still apply a changed .env (compose recreates the container only if its settings changed)
+  sudo INPUTS="$INPUTS" docker compose up -d --no-build mc
   exit 0
 fi
+echo "Server files changed (${RUNNING_INPUTS:-none} -> $INPUTS): building"
+
+sudo INPUTS="$INPUTS" docker compose build --quiet mc
 
 ONLINE=$(sudo docker exec mc /opt/mc/rcon.sh list 2>/dev/null | sed -n 's/^There are \([0-9]*\) of.*/\1/p' || true)
 if [ "${ONLINE:-0}" -gt 0 ]; then
@@ -39,7 +45,7 @@ if [ "${ONLINE:-0}" -gt 0 ]; then
   sudo docker exec mc /opt/mc/rcon.sh "say 更新のため、30秒後にサーバーを再起動します。1分ほどで戻ります。" >/dev/null || true
   sleep 30
 fi
-sudo docker compose up -d mc
+sudo INPUTS="$INPUTS" docker compose up -d mc
 
 i=0
 while [ "$(sudo docker inspect -f '{{.State.Health.Status}}' mc)" != healthy ]; do

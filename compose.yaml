@@ -11,6 +11,9 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile
+      args:
+        # Hash of the files the image is built from (deploy.sh compares it to skip needless restarts)
+        INPUTS: ${INPUTS:-unknown}
     image: multi-hardcore:latest
     container_name: mc
     init: true
