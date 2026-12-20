@@ -64,6 +64,10 @@ EXPOSE 25565/tcp 19132/tcp 19132/udp
 ENV MEMORY=4G \
     EULA=false
 
+# Which repository files this image was built from (set by deploy/deploy.sh; compared before restarting)
+ARG INPUTS=unknown
+LABEL multi-hardcore.inputs=$INPUTS
+
 # Answers "up" once the server accepts RCON commands (i.e. finished starting)
 HEALTHCHECK --interval=30s --timeout=15s --start-period=5m --retries=3 \
   CMD /opt/mc/rcon.sh list >/dev/null || exit 1

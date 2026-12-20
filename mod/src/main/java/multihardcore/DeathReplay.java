@@ -36,7 +36,11 @@ import java.util.stream.Stream;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.RespawnAnchorBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.LevelData;
 import org.slf4j.Logger;
 
@@ -69,8 +73,9 @@ final class DeathReplay {
     private final Path clipsFile;
     private final boolean available;
     private final Map<UUID, Instant> joinTimes = new ConcurrentHashMap<>();
-    // 最後にリス地点の近くにいた時刻
-    private final Map<UUID, Instant> nearRespawnTimes = new ConcurrentHashMap<>();
+    // 人ごとに、ベッドなどで決めたリス地点とワールドの初期スポーンの近くに最後にいた時刻
+    private final Map<UUID, Visit> bedVisits = new ConcurrentHashMap<>();
+    private final Map<UUID, Visit> worldSpawnVisits = new ConcurrentHashMap<>();
     // 保存中の死亡の数（/nextworld はこれが 0 になるまで待つ）
     private final AtomicInteger busy = new AtomicInteger();
     private Method getRecorders;
@@ -106,33 +111,76 @@ final class DeathReplay {
         mod.scheduler().async(this::prune);
     }
 
+    // ある地点の近くに最後にいた時刻
+    private record Visit(LevelData.RespawnData spot, Instant time) {
+    }
+
     // 1 秒ごと: リス地点の近くにいる人の時刻を覚える
     private void trackRespawnVisits() {
         Instant now = Instant.now();
+        LevelData.RespawnData worldSpawn = server.overworld().getRespawnData();
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            LevelData.RespawnData spot = respawnSpot(player);
-            if (spot == null || !player.level().dimension().equals(spot.dimension())) {
-                continue;
+            ServerPlayer.RespawnConfig config = player.getRespawnConfig();
+            if (config != null) {
+                trackVisit(bedVisits, player, config.respawnData(), now);
             }
-            double dx = player.getX() - (spot.pos().getX() + 0.5);
-            double dz = player.getZ() - (spot.pos().getZ() + 0.5);
-            if (dx * dx + dz * dz <= NEAR_RESPAWN_BLOCKS * NEAR_RESPAWN_BLOCKS) {
-                nearRespawnTimes.put(player.getUUID(), now);
-            }
+            trackVisit(worldSpawnVisits, player, worldSpawn, now);
         }
     }
 
-    // ベッドやリスポーンアンカーで決めたリス地点。なければワールドの初期スポーン
-    private LevelData.RespawnData respawnSpot(ServerPlayer player) {
+    private static void trackVisit(Map<UUID, Visit> visits, ServerPlayer player, LevelData.RespawnData spot, Instant now) {
+        if (spot == null || !player.level().dimension().equals(spot.dimension())) {
+            return;
+        }
+        double dx = player.getX() - (spot.pos().getX() + 0.5);
+        double dz = player.getZ() - (spot.pos().getZ() + 0.5);
+        if (dx * dx + dz * dz <= NEAR_RESPAWN_BLOCKS * NEAR_RESPAWN_BLOCKS) {
+            visits.put(player.getUUID(), new Visit(spot, now));
+        }
+    }
+
+    // 死んだ人のリス地点の候補（良い順）。ゲームと同じく、ベッドやリスポーンアンカーが残っていればそこ、
+    // 決めていない・置いたベッドを回収したあとなどで使えなければワールドの初期スポーン。
+    // 初期スポーンの近くが録画に入っていないときのために、使えなくなった地点も後ろに残す
+    private List<Visit> respawnSpots(ServerPlayer player) {
+        List<Visit> spots = new ArrayList<>();
         try {
             ServerPlayer.RespawnConfig config = player.getRespawnConfig();
-            if (config != null && config.respawnData() != null) {
-                return config.respawnData();
+            Visit bed = config == null || config.respawnData() == null ? null
+                    : visitOf(bedVisits, player, config.respawnData());
+            if (bed != null && isUsable(config)) {
+                spots.add(bed);
+                return spots;
             }
-            return server.overworld().getRespawnData();
+            spots.add(visitOf(worldSpawnVisits, player, server.overworld().getRespawnData()));
+            if (bed != null) {
+                spots.add(bed);
+            }
         } catch (RuntimeException e) {
-            return null;
+            logger.warn("Could not read the respawn point of {}: {}", player.getPlainTextName(), e.toString());
         }
+        return spots;
+    }
+
+    // その地点の近くにいた時刻（いたことがなければ時刻は null）
+    private static Visit visitOf(Map<UUID, Visit> visits, ServerPlayer player, LevelData.RespawnData spot) {
+        Visit visit = visits.get(player.getUUID());
+        boolean same = visit != null && visit.spot().dimension().equals(spot.dimension()) && visit.spot().pos().equals(spot.pos());
+        return same ? visit : new Visit(spot, null);
+    }
+
+    // リス地点のベッドがまだあるか、リスポーンアンカーに残りがあるか（/spawnpoint で決めた地点はいつでも使える）
+    private boolean isUsable(ServerPlayer.RespawnConfig config) {
+        if (config.forced()) {
+            return true;
+        }
+        ServerLevel level = server.getLevel(config.respawnData().dimension());
+        if (level == null) {
+            return false;
+        }
+        BlockState state = level.getBlockState(config.respawnData().pos());
+        return state.getBlock() instanceof BedBlock
+                || state.getBlock() instanceof RespawnAnchorBlock && state.getValue(RespawnAnchorBlock.CHARGE) > 0;
     }
 
     boolean isBusy() {
@@ -162,14 +210,12 @@ final class DeathReplay {
         busy.incrementAndGet();
         logger.info("{} died; saving replays of {} in {} seconds", deadName, targets.values(), STOP_DELAY_TICKS / 20);
         int worldNumber = mod.deathInfo() != null ? mod.deathInfo().nextWorldNumber() - 1 : 0;
-        LevelData.RespawnData respawn = respawnSpot(dead);
-        Instant nearRespawn = nearRespawnTimes.get(dead.getUUID());
-        Death death = new Death(deadName, dead.getUUID(), cause, deathTime, worldNumber, respawn, nearRespawn);
+        Death death = new Death(deadName, dead.getUUID(), cause, deathTime, worldNumber, respawnSpots(dead));
         mod.scheduler().later(() -> stopAndCollect(death, targets), STOP_DELAY_TICKS);
     }
 
     private record Death(String player, UUID uuid, String cause, Instant time, int worldNumber,
-                         LevelData.RespawnData respawn, Instant nearRespawn) {
+                         List<Visit> respawnSpots) {
     }
 
     // サーバースレッド: 記録を止める。ファイルを探して移すのは別スレッド
@@ -312,15 +358,19 @@ final class DeathReplay {
             entry.addProperty("secondsFromStartToDeath", Math.max(0, Duration.between(start, death.time()).toSeconds()));
         }
         // 死んだ本人の録画には、リス地点と、この録画の中でリス地点の近くにいた最後の時刻を書く（動画の昇天カット用）
-        if (recordedPlayer.equals(death.player()) && death.respawn() != null) {
+        if (recordedPlayer.equals(death.player()) && !death.respawnSpots().isEmpty()) {
+            // 候補のうち、この録画に映っている最初の地点。どれも映っていなければ先頭の地点だけを書く（昇天カットは付かない）
+            Optional<Visit> recorded = start == null ? Optional.empty() : death.respawnSpots().stream()
+                    .filter(visit -> visit.time() != null && !visit.time().isBefore(start)).findFirst();
+            LevelData.RespawnData spot = recorded.orElse(death.respawnSpots().get(0)).spot();
             JsonObject respawn = new JsonObject();
-            respawn.addProperty("dimension", death.respawn().dimension().identifier().toString());
-            respawn.addProperty("x", death.respawn().pos().getX());
-            respawn.addProperty("y", death.respawn().pos().getY());
-            respawn.addProperty("z", death.respawn().pos().getZ());
+            respawn.addProperty("dimension", spot.dimension().identifier().toString());
+            respawn.addProperty("x", spot.pos().getX());
+            respawn.addProperty("y", spot.pos().getY());
+            respawn.addProperty("z", spot.pos().getZ());
             entry.add("respawn", respawn);
-            if (start != null && death.nearRespawn() != null && !death.nearRespawn().isBefore(start)) {
-                entry.addProperty("secondsFromStartToRespawnVisit", Duration.between(start, death.nearRespawn()).toSeconds());
+            if (recorded.isPresent()) {
+                entry.addProperty("secondsFromStartToRespawnVisit", Duration.between(start, recorded.get().time()).toSeconds());
             }
         }
         entry.addProperty("bytes", Files.size(target));
