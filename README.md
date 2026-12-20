@@ -201,6 +201,7 @@ node setup.js <空のテスト用フォルダ>
 node e2e.js <テスト用フォルダ>
 node setup.js <別の空のテスト用フォルダ>
 node enderchest-test.js <そのフォルダ>
+node respawn-test.js <別の空フォルダで作ったもの>
 node reset-world-test.js <空の一時フォルダ>
 ```
 
