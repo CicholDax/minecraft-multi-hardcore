@@ -12,6 +12,7 @@
 - 新しいワールドでは、初期スポーン地点の東にエンダーチェストを1つ置きます。スポーン保護（`spawn-protection`）の範囲内だと OP 以外は開けないため、その1ブロック外側（既定の 16 なら東へ 17 ブロック）に置きます。
 - 1人でもベッドで寝れば夜が明けます（`players_sleeping_percentage` を起動時に 1 に設定）。
 - 誰もログインしていない間も、ゲーム内の時間は普段と同じ速度で進みます（`pause-when-empty-seconds=-1`。Docker では起動のたびに強制します）。
+- 誰も近くにいない場所は読み込まれず止まってしまうので、無人でも畑やかまど・動物の成長が進むよう、次の場所を2時間読み込んだままにします（`KeepChunksLoaded.KEEP_MILLIS` で変更）。ログアウトした人の、ログアウト地点の周り 3×3 チャンクは、その人がログインしたら外します。初期スポーン地点の周り 5×5 チャンクは、誰かがログアウトするたびに期限を延ばします。記録は `plugins/MultiHardcoreDeathInfo/loaded-chunks.yml` にあり、再起動しても期限まで続き、ワールドが変わったら捨てます。専用のチケットを使うので `/forceload` の一覧には出ず、管理者の `/forceload` にも触りません。敵の湧きは近くにプレイヤーが要るので、湧きトラップは動きません。
 - F3 画面の座標と、他のプレイヤーの方向を示すロケーターバーは使えます（起動時に `reduced_debug_info` を false、`locator_bar` を true に設定）。
 - ランキング用に、プレイ時間・ダイヤ採掘数（深層岩を含む）・死亡回数をプレイヤーごとに `plugins/MultiHardcoreDeathInfo/stats.yml` へ写しておき（退出時、1分ごと、切り替え直前、停止時）、違うワールドで起動したら前のワールドの分を累計に足します。
 
@@ -201,6 +202,8 @@ node setup.js <空のテスト用フォルダ>
 node e2e.js <テスト用フォルダ>
 node setup.js <別の空のテスト用フォルダ>
 node enderchest-test.js <そのフォルダ>
+node setup.js <別の空のテスト用フォルダ>
+node keep-chunks-test.js <そのフォルダ>
 node respawn-test.js <別の空フォルダで作ったもの>
 node reset-world-test.js <空の一時フォルダ>
 ```

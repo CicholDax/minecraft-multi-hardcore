@@ -28,12 +28,14 @@ public final class MultiHardcoreMod implements ModInitializer {
     private DeathInfo deathInfo;
     private EnderChestCarryOver enderChests;
     private PlayerStats stats;
+    private KeepChunksLoaded keepChunks;
     private DeathReplay deathReplay;
     private DiscordNotifier discord = DiscordNotifier.NONE;
 
     @Override
     public void onInitialize() {
         instance = this;
+        KeepChunksLoaded.registerTicketType();
         // Paper で作ったワールドを、ワールドを読む前にバニラの配置に合わせる
         PaperWorldMigration.run(Path.of("").toAbsolutePath(), LOGGER);
         CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) ->
@@ -71,6 +73,8 @@ public final class MultiHardcoreMod implements ModInitializer {
         stats.enable();
         deathReplay = new DeathReplay(this, server, worldId);
         deathReplay.enable();
+        keepChunks = new KeepChunksLoaded(this, server, worldId);
+        keepChunks.enable();
         discord = DiscordBridge.create(this, server, stats, deathInfo.nextWorldNumber());
         if (deathInfo.isNewWorld()) {
             discord.worldStarted(deathInfo.nextWorldNumber());
@@ -106,6 +110,7 @@ public final class MultiHardcoreMod implements ModInitializer {
         enderChests.onPlayerJoin(player);
         deathInfo.onPlayerJoin(player);
         deathReplay.onPlayerJoin(player);
+        keepChunks.onPlayerJoin(player);
     }
 
     private void onQuit(ServerPlayer player) {
@@ -115,6 +120,7 @@ public final class MultiHardcoreMod implements ModInitializer {
         deathInfo.onPlayerQuit(player);
         enderChests.onPlayerQuit(player);
         stats.onPlayerQuit(player);
+        keepChunks.onPlayerQuit(player);
     }
 
     // ServerPlayerMixin から、プレイヤーが死んだ瞬間に呼ばれる
