@@ -79,6 +79,10 @@ const nextWorld = async bot => {
   const a = await join('BotA'); await sleep(3000);
   // 誰もいないとチャンクが読み込まれず確かめられないので、入ってから見る
   check('the block is an ender chest', await isChest(first));
+  // 目印の廃墟: 煙の高く上がる焚き火と、柱に吊るした魂のランタン（左右どちら向きにもなる）
+  const has = async (dx, dy, dz, block) => /RUIN_OK/.test(await cmd(`execute if block ${x + dx} ${y + dy} ${z + dz} minecraft:${block} run say RUIN_OK`));
+  check('smoking campfire next to the chest', await has(1, 0, 1, 'campfire[lit=true,signal_fire=true]') || await has(1, 0, -1, 'campfire[lit=true,signal_fire=true]'));
+  check('soul lantern hangs from the tall pillar', await has(-2, 4, -1, 'soul_lantern[hanging=true]') || await has(-2, 4, 1, 'soul_lantern[hanging=true]'));
   check('join message says ender chests carry over', msgs.filter(m => /system_chat BotA .*スポーン地点の近くにエンダーチェストがひとつ置かれています/.test(m)).length === 1);
   await cmd(`tp BotA ${x - 0.5} ${y} ${z + 0.5} -90 0`, 1500);
   a.client.write('position_look', { x: x - 0.5, y, z: z + 0.5, yaw: -90, pitch: 0, flags: { onGround: true, hasHorizontalCollision: false } });
