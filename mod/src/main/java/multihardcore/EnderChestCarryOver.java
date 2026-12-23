@@ -14,7 +14,6 @@ import java.util.UUID;
 import net.minecraft.ChatFormatting;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
@@ -29,15 +28,11 @@ import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.util.datafix.fixes.References;
 import net.minecraft.world.inventory.PlayerEnderChestContainer;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.EnderChestBlock;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.levelgen.Heightmap;
 import org.slf4j.Logger;
 
 // エンダーチェストの中身だけはワールドが作り直されても各プレイヤーに引き継ぐ。
 // 中身はワールドの外 (enderchests.yml) に保存し、保存したときと違うワールドに入ったら戻す。
-// 新しいワールドでは、初期スポーン地点の近くにエンダーチェストを1つ置く。
+// 新しいワールドでは、初期スポーン地点の近くの小さな廃墟 (ChestRuin) にエンダーチェストを1つ置く。
 // 中身の形式は Paper の ItemStack.serializeItemsAsBytes と同じなので、Paper 版のデータをそのまま読める。
 final class EnderChestCarryOver {
     private static final long SAVE_INTERVAL_TICKS = 20L * 60;
@@ -215,20 +210,8 @@ final class EnderChestCarryOver {
         // スポーン保護の範囲内だとOP以外は開けないので、その外側に置く
         int radius = server instanceof DedicatedServer dedicated ? dedicated.spawnProtectionRadius() : 16;
         int offset = Math.max(MIN_OFFSET, radius + 1);
-        BlockPos spawn = world.getRespawnData().pos();
-        int x = spawn.getX() + offset;
-        int z = spawn.getZ();
-        // 読み込まれていないチャンクの高さは分からないので、先に読み込む（生成もされる）
-        world.getChunk(x >> 4, z >> 4);
-        // getHeight は一番上のブロックの1つ上を返す
-        int top = world.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
-        BlockPos ground = new BlockPos(x, top - 1, z);
-        BlockState groundState = world.getBlockState(ground);
-        if (!groundState.getFluidState().isEmpty() || !groundState.isSolid()) {
-            world.setBlockAndUpdate(ground, Blocks.COBBLESTONE.defaultBlockState());
-        }
-        BlockPos block = ground.above();
-        world.setBlockAndUpdate(block, Blocks.ENDER_CHEST.defaultBlockState().setValue(EnderChestBlock.FACING, Direction.WEST));
+        // 見つけやすいよう、小さな廃墟の真ん中に置く
+        BlockPos block = ChestRuin.build(world, world.getRespawnData().pos(), offset);
         String where = block.getX() + " " + block.getY() + " " + block.getZ();
         data.set("chest." + worldId, where);
         data.save();
