@@ -1,9 +1,6 @@
 package multihardcore;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -14,24 +11,17 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.EnderChestBlock;
-import net.minecraft.world.level.block.LanternBlock;
-import net.minecraft.world.level.block.SlabBlock;
-import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 // 新しいワールドのエンダーチェストを見つけやすくするための、小さな廃墟。
-// 崩れた 5x5 の石の床、四隅の折れた柱、遠くから見える焚き火の煙だけ。
-// 拠点に使われないよう屋根と壁は作らず、持ち帰ってもほぼ得にならない石を使う。
+// 崩れた 5x5 の石の床と、遠くから見える煙だけ。拠点にしたときに邪魔にならないよう、床の上にはチェストしか置かない。
 final class ChestRuin {
     // 床は中心から2ブロックまで（5x5）
     private static final int RADIUS = 2;
     // スポーンの東側で、平らな場所を探す範囲
     private static final int SEARCH_EAST = 8;
     private static final int SEARCH_SIDE = 8;
-    private static final int TALL_PILLAR = 6;
-    private static final int RUBBLE = 5;
     // 草や葉を消すときにアイテムを散らかさない
     private static final int CLEAR_FLAGS = Block.UPDATE_ALL | Block.UPDATE_SUPPRESS_DROPS;
 
@@ -102,79 +92,20 @@ final class ChestRuin {
             }
         }
 
-        // 一番高い柱はスポーン側（西）に立て、焚き火は反対の角に置く
-        int side = random.nextBoolean() ? 1 : -1;
-        pillar(center, -RADIUS, -RADIUS * side, TALL_PILLAR);
-        List<Integer> heights = new ArrayList<>(List.of(3, 2, 1));
-        for (int i = heights.size() - 1; i > 0; i--) {
-            Collections.swap(heights, i, random.nextInt(i + 1));
-        }
-        pillar(center, -RADIUS, RADIUS * side, heights.get(0));
-        pillar(center, RADIUS, -RADIUS * side, heights.get(1));
-        pillar(center, RADIUS, RADIUS * side, heights.get(2));
-
-        // 高い柱の上に残った梁から、魂のランタンを吊るす
-        BlockPos beam = groundPos(center, -RADIUS, -RADIUS * side).above(TALL_PILLAR).offset(0, 0, side);
-        set(beam, Blocks.STONE_BRICK_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.BOTTOM));
-        set(beam.below(), Blocks.SOUL_LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true));
-
+        // 焚き火は床の下に隠す。煙は1ブロックなら床を抜けて上がり、上を歩いてもダメージを受けない。
         // 焚き火の下に干草の俵があると、煙が高く上がる
-        BlockPos hay = groundPos(center, 1, side);
-        set(hay, Blocks.HAY_BLOCK.defaultBlockState());
-        set(hay.above(), Blocks.CAMPFIRE.defaultBlockState()
+        BlockPos cover = groundPos(center, 1, random.nextBoolean() ? 1 : -1);
+        set(cover.below(2), Blocks.HAY_BLOCK.defaultBlockState());
+        set(cover.below(), Blocks.CAMPFIRE.defaultBlockState()
                 .setValue(CampfireBlock.LIT, true).setValue(CampfireBlock.SIGNAL_FIRE, true));
+        set(cover, stone());
 
         BlockPos floor = groundPos(center, 0, 0);
         set(floor, stone());
         BlockPos chest = floor.above();
         set(chest, Blocks.ENDER_CHEST.defaultBlockState().setValue(EnderChestBlock.FACING, Direction.WEST));
 
-        scatterRubble(center);
         return chest;
-    }
-
-    private void pillar(BlockPos center, int dx, int dz, int height) {
-        BlockPos base = groundPos(center, dx, dz);
-        set(base, stone());
-        for (int i = 1; i <= height; i++) {
-            set(base.above(i), stone());
-        }
-        // 低い柱は折れた先をぎざぎざにする
-        if (height < TALL_PILLAR && height > 1) {
-            set(base.above(height), Blocks.STONE_BRICK_STAIRS.defaultBlockState()
-                    .setValue(StairBlock.FACING, Direction.Plane.HORIZONTAL.getRandomDirection(random)));
-        }
-    }
-
-    // 床のまわりに瓦礫を少し散らす
-    private void scatterRubble(BlockPos center) {
-        for (int i = 0; i < RUBBLE; i++) {
-            int along = random.nextInt(2 * RADIUS + 3) - RADIUS - 1;
-            int out = RADIUS + 1 + random.nextInt(2);
-            BlockPos ground = switch (random.nextInt(4)) {
-                case 0 -> groundPos(center, out, along);
-                case 1 -> groundPos(center, -out, along);
-                case 2 -> groundPos(center, along, out);
-                default -> groundPos(center, along, -out);
-            };
-            BlockPos pos = ground.above();
-            BlockState above = world.getBlockState(pos);
-            if (!isNaturalGround(world.getBlockState(ground)) || Math.abs(ground.getY() - center.getY()) > 2
-                    || !isGrowth(above, pos) || above.is(BlockTags.LOGS)) {
-                continue;
-            }
-            // 背の高い草は、上半分が残らないように上から消す
-            BlockPos upper = pos.above();
-            if (world.getBlockState(upper).getCollisionShape(world, upper).isEmpty()) {
-                world.setBlock(upper, Blocks.AIR.defaultBlockState(), CLEAR_FLAGS);
-            }
-            set(pos, switch (random.nextInt(4)) {
-                case 0 -> Blocks.COBBLESTONE.defaultBlockState();
-                case 1 -> Blocks.MOSSY_COBBLESTONE_SLAB.defaultBlockState();
-                case 2 -> Blocks.STONE_BRICK_SLAB.defaultBlockState();
-                default -> Blocks.MOSSY_COBBLESTONE.defaultBlockState();
-            });
-        }
     }
 
     private BlockState stone() {
